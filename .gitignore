@@ -1,0 +1,32 @@
+# Gradle & Kotlin
+*.iml
+.gradle/
+.kotlin/
+/build/
+**/build/
+/.build-outputs/
+.externalNativeBuild/
+.cxx/
+/captures/
+
+# Android packages & artifacts
+*.apk
+*.ap_
+*.aab
+*.dex
+
+# Local IDE & OS files
+/.idea/
+local.properties
+/local.properties
+.DS_Store
+Thumbs.db
+*.hprof
+
+# Secrets & signing keystores (keep .env.example and debug.keystore.base64 tracked)
+.env
+*.jks
+*.keystore
+debug.keystore
+google-services.json
+

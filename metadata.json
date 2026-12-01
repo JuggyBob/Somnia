@@ -1,0 +1,6 @@
+{
+  "name": "Somnia",
+  "description": "A calm offline sound mixer for sleep, focus, and relaxation combining ambient sounds, binaural beats, and local audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

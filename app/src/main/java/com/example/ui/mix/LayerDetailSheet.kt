@@ -1,0 +1,593 @@
+package com.example.ui.mix
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.AmbientParameters
+import com.example.model.BinauralPreset
+import com.example.model.BinauralSettings
+import com.example.model.BuiltInBinauralPresets
+import com.example.model.SoundLayer
+import com.example.model.SoundType
+import com.example.model.localizedDescription
+import com.example.model.localizedName
+import com.example.ui.components.BinauralControlsContent
+import com.example.ui.components.LabeledSliderControl
+import com.example.ui.components.formatDurationMmSs
+import com.example.ui.components.soundTypeIcon
+import com.example.ui.theme.JetBrainsMonoFamily
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LayerDetailSheet(
+    layer: SoundLayer,
+    binauralPresets: List<BinauralPreset> = BuiltInBinauralPresets,
+    lastSavedBinauralPresetId: String? = null,
+    binauralFeedbackMessage: String? = null,
+    onVolumeChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onUpdateBinaural: (BinauralSettings) -> Unit,
+    onUpdateAmbient: (AmbientParameters) -> Unit,
+    onChangeLocalFile: () -> Unit,
+    onSaveBinauralPreset: () -> Unit,
+    onDeleteBinauralPreset: (BinauralPreset) -> Unit = {},
+    onRemoveLayer: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = soundTypeIcon(layer.type),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = layer.localizedName(),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        text = layer.type.localizedDescription(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            when (layer.type) {
+                SoundType.BINAURAL_BEATS -> {
+                    AnimatedVisibility(
+                        visible = !binauralFeedbackMessage.isNullOrBlank(),
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("binaural_sheet_feedback")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = binauralFeedbackMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    BinauralControlsContent(
+                        settings = layer.binaural,
+                        onUpdate = onUpdateBinaural,
+                        presets = binauralPresets,
+                        lastSavedPresetId = lastSavedBinauralPresetId,
+                        onDeletePreset = onDeleteBinauralPreset,
+                        onSavePresetAction = onSaveBinauralPreset
+                    )
+                }
+                SoundType.LOCAL_AUDIO -> {
+                    LocalAudioDetailContent(
+                        layer = layer,
+                        onToggleMute = onToggleMute,
+                        onVolumeChange = onVolumeChange,
+                        onChangeLocalFile = onChangeLocalFile
+                    )
+                }
+                else -> {
+                    AmbientDetailContent(
+                        layer = layer,
+                        onUpdateAmbient = onUpdateAmbient
+                    )
+                }
+            }
+
+            if (layer.type != SoundType.LOCAL_AUDIO) {
+                val volumePercent = (layer.volume * 100).roundToInt()
+                LabeledSliderControl(
+                    label = stringResource(R.string.mix_layer_volume),
+                    valueText = if (layer.isMuted) {
+                        stringResource(R.string.mix_muted)
+                    } else {
+                        stringResource(R.string.mix_volume_label, volumePercent)
+                    },
+                    value = layer.volume,
+                    valueRange = 0f..1f,
+                    onValueChange = onVolumeChange,
+                    testTag = "detail_volume_slider"
+                )
+            }
+
+            HorizontalDivider()
+
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onToggleMute,
+                    modifier = Modifier.testTag("detail_mute_button")
+                ) {
+                    Icon(
+                        imageVector = if (layer.isMuted) {
+                            Icons.AutoMirrored.Rounded.VolumeUp
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeOff
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(if (layer.isMuted) R.string.mix_unmute_short else R.string.mix_mute_short))
+                }
+
+                TextButton(
+                    onClick = {
+                        onRemoveLayer()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("detail_remove_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.mix_remove_layer),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmbientDetailContent(
+    layer: SoundLayer,
+    onUpdateAmbient: (AmbientParameters) -> Unit
+) {
+    val p = layer.ambient
+    when (layer.type) {
+        SoundType.RAIN -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_rain_intensity),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0.1f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_droplet_texture),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.LIGHT_RAIN -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_mist_density),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0.1f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_droplets),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.DISTANT_THUNDER -> {
+            val thunderEnabled = p.secondary > 0.01f
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_rain_bed_intensity),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0.1f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.thunder_events_toggle),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.thunder_events_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = thunderEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateAmbient(p.copy(secondary = if (enabled) 0.55f else 0f))
+                        },
+                        modifier = Modifier.testTag("thunder_events_switch")
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = thunderEnabled,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                LabeledSliderControl(
+                    label = stringResource(R.string.ambient_thunder_frequency),
+                    valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                    value = p.secondary.coerceAtLeast(0.1f),
+                    valueRange = 0.1f..1f,
+                    onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                    testTag = "ambient_secondary_slider"
+                )
+            }
+        }
+        SoundType.OCEAN_WAVES -> {
+            val cycleSec = 14f - p.primary * 7.5f
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_wave_cadence),
+                valueText = stringResource(R.string.ambient_cycle_seconds, cycleSec.roundToInt()),
+                value = p.primary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_surf_shimmer),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.FLOWING_STREAM -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_water_flow),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0.1f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_ripple_detail),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.WIND -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_gustiness),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_warmth),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.NIGHT_AMBIENCE -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_cricket_activity),
+                valueText = if (p.primary <= 0.02f) {
+                    stringResource(R.string.ambient_off)
+                } else {
+                    stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt())
+                },
+                value = p.primary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_night_air_warmth),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.FIRE -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_ember_crackles),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_hearth_warmth),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.FAN_HUM -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_airflow_speed),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_motor_hum),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.TRAIN_CABIN -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_rail_cadence),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_cabin_warmth),
+                valueText = stringResource(R.string.mix_volume_label, (p.secondary * 100).roundToInt()),
+                value = p.secondary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(secondary = it)) },
+                testTag = "ambient_secondary_slider"
+            )
+        }
+        SoundType.WHITE_NOISE,
+        SoundType.PINK_NOISE,
+        SoundType.BROWN_NOISE,
+        SoundType.BLUE_NOISE,
+        SoundType.VIOLET_NOISE,
+        SoundType.GRAY_NOISE,
+        SoundType.GREEN_NOISE -> {
+            LabeledSliderControl(
+                label = stringResource(R.string.ambient_tone_character),
+                valueText = stringResource(R.string.mix_volume_label, (p.primary * 100).roundToInt()),
+                value = p.primary,
+                valueRange = 0f..1f,
+                onValueChange = { onUpdateAmbient(p.copy(primary = it)) },
+                testTag = "ambient_primary_slider"
+            )
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+private fun LocalAudioDetailContent(
+    layer: SoundLayer,
+    onToggleMute: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onChangeLocalFile: () -> Unit
+) {
+    val track = layer.localTrack
+    if (track?.isAccessible == false) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = track.errorMessage ?: stringResource(R.string.local_audio_unavailable),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
+    } else if (track != null) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = track.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (track.durationMs != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = formatDurationMmSs(track.durationMs),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    val trackPercent = (layer.volume * 100).roundToInt()
+    LabeledSliderControl(
+        label = stringResource(R.string.mix_track_volume),
+        valueText = if (layer.isMuted) {
+            stringResource(R.string.mix_muted)
+        } else {
+            stringResource(R.string.mix_volume_label, trackPercent)
+        },
+        value = layer.volume,
+        valueRange = 0f..1f,
+        onValueChange = onVolumeChange,
+        testTag = "local_detail_volume_slider"
+    )
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        FilledTonalButton(
+            onClick = onToggleMute,
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                text = stringResource(if (layer.isMuted) R.string.mix_resume_track else R.string.mix_mute_track),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Button(
+            onClick = onChangeLocalFile,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("change_local_audio_button")
+        ) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.mix_choose_file),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

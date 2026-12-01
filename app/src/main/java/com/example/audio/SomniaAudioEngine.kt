@@ -1,0 +1,616 @@
+package com.example.audio
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Process
+import android.os.SystemClock
+import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
+import com.example.R
+import com.example.data.AppLocaleManager
+import com.example.data.BuiltInPresets
+import com.example.data.LocalAudioBrowserRepository
+import com.example.data.PersistedMixSnapshot
+import com.example.data.PresetRepository
+import com.example.data.SettingsRepository
+import com.example.model.AmbientParameters
+import com.example.model.AppSettings
+import com.example.model.BinauralSettings
+import com.example.model.LocalAudioTrack
+import com.example.model.MixPreset
+import com.example.model.SleepTimerState
+import com.example.model.SoundLayer
+import com.example.model.SoundType
+import com.example.model.UiText
+import com.example.model.defaultAmbientParameters
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+class SomniaAudioEngine(
+    private val context: Context,
+    private val settingsRepository: SettingsRepository,
+    private val presetRepository: PresetRepository,
+    private val localAudioBrowserRepository: LocalAudioBrowserRepository
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _layers = MutableStateFlow<List<SoundLayer>>(emptyList())
+    val layers: StateFlow<List<SoundLayer>> = _layers.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _activePresetId = MutableStateFlow<String?>(null)
+    val activePresetId: StateFlow<String?> = _activePresetId.asStateFlow()
+
+    private val _activePresetName = MutableStateFlow<String?>(null)
+    val activePresetName: StateFlow<String?> = _activePresetName.asStateFlow()
+
+    private val _isPresetModified = MutableStateFlow(false)
+    val isPresetModified: StateFlow<Boolean> = _isPresetModified.asStateFlow()
+
+    private val _events = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
+    val events: SharedFlow<UiText> = _events.asSharedFlow()
+
+    private var currentSettings = AppSettings()
+    private val synthesizer = AmbientSynthesizer()
+
+    @Volatile
+    private var duckMultiplier = 1f
+
+    @Volatile
+    private var timerFadeMultiplier = 1f
+
+    @Volatile
+    private var playFadeMultiplier = 0f
+
+    private val synthRunning = AtomicBoolean(false)
+    private var synthThread: Thread? = null
+    private var audioTrack: AudioTrack? = null
+    private var pauseReleaseJob: Job? = null
+    private var persistJob: Job? = null
+
+    private val localAudioController = LocalAudioController(
+        context = context,
+        onLayerUnavailable = { layerId, reasonRes ->
+            markLocalLayerUnavailable(layerId, reasonRes)
+        }
+    )
+
+    private fun localizedContext(): Context =
+        AppLocaleManager.localizedContext(context, currentSettings.appLanguage)
+
+    private val sessionCoordinator: AudioSessionCoordinator = AudioSessionCoordinator(
+        context = context,
+        onFocusLostPause = { isTransient ->
+            pause(abandonAudioFocus = !isTransient)
+        },
+        onFocusRegainedResume = {
+            if (currentSettings.resumeAfterInterruption) {
+                play()
+            } else {
+                sessionCoordinator.abandonFocusAndUnregisterNoisy()
+            }
+        },
+        onDuckChanged = { ducked ->
+            duckMultiplier = if (ducked) 0.35f else 1f
+            syncLocalAudio()
+        },
+        onHeadphonesDisconnected = {
+            if (currentSettings.pauseOnHeadphonesDisconnected && _isPlaying.value) {
+                pause()
+            }
+        }
+    )
+
+    private val sleepTimerController = SleepTimerController(
+        scope = scope,
+        onFadeFactorChanged = { factor ->
+            timerFadeMultiplier = factor
+            syncLocalAudio()
+        },
+        onTimerFinished = {
+            pause(immediate = false)
+        },
+        nowMs = { SystemClock.elapsedRealtime() }
+    )
+
+    val timerState: StateFlow<SleepTimerState> = sleepTimerController.state
+
+    init {
+        scope.launch {
+            settingsRepository.settingsFlow.collect { settings ->
+                currentSettings = settings
+            }
+        }
+        scope.launch {
+            presetRepository.deletedPresetIds.collect { deletedId ->
+                onPresetDeleted(deletedId)
+            }
+        }
+        scope.launch {
+            presetRepository.userPresetsFlow.collect { userPresets ->
+                val activeId = _activePresetId.value ?: return@collect
+                val isBuiltIn = BuiltInPresets.all.any { it.id == activeId }
+                if (!isBuiltIn && userPresets.none { it.id == activeId }) {
+                    clearActivePresetReference()
+                }
+            }
+        }
+        scope.launch {
+            val snapshot = settingsRepository.mixSnapshotFlow.first()
+            if (snapshot.layers.isNotEmpty() && _layers.value.isEmpty()) {
+                val validated = snapshot.layers.map { layer ->
+                    if (layer.type == SoundType.LOCAL_AUDIO && layer.localTrack != null) {
+                        val ok = localAudioBrowserRepository.isUriReadable(layer.localTrack.uriString)
+                        if (ok) layer else layer.copy(
+                            localTrack = layer.localTrack.copy(
+                                isAccessible = false,
+                                errorMessage = localizedContext().getString(R.string.local_audio_unavailable)
+                            )
+                        )
+                    } else {
+                        layer
+                    }
+                }
+                val restoredPresetId = snapshot.activePresetId
+                val presetStillExists = restoredPresetId != null && (
+                    BuiltInPresets.all.any { it.id == restoredPresetId } ||
+                        presetRepository.userPresetsFlow.first().any { it.id == restoredPresetId }
+                    )
+
+                _layers.value = validated
+                if (presetStillExists) {
+                    _activePresetId.value = snapshot.activePresetId
+                    _activePresetName.value = snapshot.activePresetName
+                    _isPresetModified.value = snapshot.isPresetModified
+                } else {
+                    _activePresetId.value = null
+                    _activePresetName.value = null
+                    _isPresetModified.value = false
+                    if (restoredPresetId != null || snapshot.activePresetName != null) {
+                        persistSnapshotNow()
+                    }
+                }
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        if (_isPlaying.value) pause() else play()
+    }
+
+    fun play() {
+        val currentLayers = _layers.value
+        if (currentLayers.isEmpty()) return
+
+        pauseReleaseJob?.cancel()
+        pauseReleaseJob = null
+
+        val granted = sessionCoordinator.requestFocusAndRegisterNoisy()
+        if (!granted) {
+            _events.tryEmit(UiText.Resource(R.string.mix_audio_focus_error))
+            return
+        }
+
+        _isPlaying.value = true
+        playFadeMultiplier = 1f
+        timerFadeMultiplier = 1f
+
+        if (!sleepTimerController.state.value.isActive && currentSettings.defaultTimerMinutes > 0) {
+            sleepTimerController.start(
+                minutes = currentSettings.defaultTimerMinutes,
+                fadeDurationSeconds = currentSettings.fadeDurationSeconds
+            )
+        }
+
+        ensureSynthThreadIfNeeded(currentLayers)
+        syncLocalAudio()
+        startOrUpdateService()
+    }
+
+    fun pause(immediate: Boolean = false, abandonAudioFocus: Boolean = true) {
+        if (abandonAudioFocus) {
+            sessionCoordinator.abandonFocusAndUnregisterNoisy()
+        }
+        if (!_isPlaying.value && !synthRunning.get()) return
+        _isPlaying.value = false
+        playFadeMultiplier = 0f
+        syncLocalAudio()
+        startOrUpdateService()
+
+        pauseReleaseJob?.cancel()
+        pauseReleaseJob = scope.launch {
+            if (!immediate) {
+                val fadeMs = (currentSettings.fadeDurationSeconds.coerceIn(1, 5) * 140L).coerceIn(180L, 650L)
+                delay(fadeMs)
+            }
+            if (!_isPlaying.value) {
+                stopSynthThread()
+            }
+        }
+    }
+
+    fun stop() {
+        pauseReleaseJob?.cancel()
+        pauseReleaseJob = null
+        _isPlaying.value = false
+        playFadeMultiplier = 0f
+        sleepTimerController.cancel()
+        timerFadeMultiplier = 1f
+        sessionCoordinator.abandonFocusAndUnregisterNoisy()
+        localAudioController.releaseAll()
+        stopSynthThread()
+        stopService()
+    }
+
+    fun stopFromNotification() = stop()
+
+    fun addGeneratedSound(type: SoundType): SoundLayer {
+        val existing = _layers.value.firstOrNull { it.type == type }
+        if (existing != null && type != SoundType.LOCAL_AUDIO) {
+            return existing
+        }
+        val newLayer = SoundLayer(
+            id = UUID.randomUUID().toString(),
+            type = type,
+            name = type.defaultName,
+            volume = if (type == SoundType.BINAURAL_BEATS) 0.40f else 0.65f,
+            ambient = defaultAmbientParameters(type),
+            binaural = BinauralSettings()
+        )
+        updateLayers(_layers.value + newLayer, markPresetModified = true)
+        return newLayer
+    }
+
+    fun addOrReplaceLocalAudio(track: LocalAudioTrack, replaceLayerId: String? = null): SoundLayer {
+        val current = _layers.value.toMutableList()
+        if (replaceLayerId != null) {
+            val idx = current.indexOfFirst { it.id == replaceLayerId }
+            if (idx >= 0) {
+                val updated = current[idx].copy(
+                    name = track.displayName.substringBeforeLast('.').ifBlank { track.displayName },
+                    localTrack = track.copy(isAccessible = true, errorMessage = null)
+                )
+                current[idx] = updated
+                updateLayers(current, markPresetModified = true)
+                return updated
+            }
+        }
+        val newLayer = SoundLayer(
+            id = UUID.randomUUID().toString(),
+            type = SoundType.LOCAL_AUDIO,
+            name = track.displayName.substringBeforeLast('.').ifBlank { track.displayName },
+            volume = 0.65f,
+            localTrack = track.copy(isAccessible = true, errorMessage = null)
+        )
+        updateLayers(current + newLayer, markPresetModified = true)
+        return newLayer
+    }
+
+    fun setLayerVolume(layerId: String, volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        updateLayers(
+            _layers.value.map { if (it.id == layerId) it.copy(volume = clamped) else it },
+            markPresetModified = true
+        )
+    }
+
+    fun toggleLayerMute(layerId: String) {
+        updateLayers(
+            _layers.value.map { if (it.id == layerId) it.copy(isMuted = !it.isMuted) else it },
+            markPresetModified = true
+        )
+    }
+
+    fun updateBinauralSettings(layerId: String, settings: BinauralSettings) {
+        val clamped = settings.clamped()
+        updateLayers(
+            _layers.value.map { if (it.id == layerId) it.copy(binaural = clamped) else it },
+            markPresetModified = true
+        )
+    }
+
+    fun updateAmbientParameters(layerId: String, params: AmbientParameters) {
+        val clamped = AmbientParameters(
+            primary = params.primary.coerceIn(0f, 1f),
+            secondary = params.secondary.coerceIn(0f, 1f)
+        )
+        updateLayers(
+            _layers.value.map { if (it.id == layerId) it.copy(ambient = clamped) else it },
+            markPresetModified = true
+        )
+    }
+
+    fun removeLayer(layerId: String) {
+        val updated = _layers.value.filterNot { it.id == layerId }
+        updateLayers(updated, markPresetModified = true)
+        if (updated.isEmpty()) {
+            stopFromNotification()
+            _activePresetId.value = null
+            _activePresetName.value = null
+            _isPresetModified.value = false
+            schedulePersistSnapshot()
+        }
+    }
+
+    fun clearAllLayers() {
+        _layers.value = emptyList()
+        _activePresetId.value = null
+        _activePresetName.value = null
+        _isPresetModified.value = false
+        stopFromNotification()
+        schedulePersistSnapshot()
+    }
+
+    fun loadPreset(preset: MixPreset, autoPlay: Boolean = true): Boolean {
+        var hadMissingLocal = false
+        val preparedLayers = preset.layers.map { spec ->
+            val freshId = UUID.randomUUID().toString()
+            if (spec.type == SoundType.LOCAL_AUDIO && spec.localTrack != null) {
+                val readable = localAudioBrowserRepository.isUriReadable(spec.localTrack.uriString)
+                if (!readable) {
+                    hadMissingLocal = true
+                    spec.copy(
+                        id = freshId,
+                        localTrack = spec.localTrack.copy(
+                            isAccessible = false,
+                            errorMessage = localizedContext().getString(R.string.local_audio_unavailable)
+                        )
+                    )
+                } else {
+                    spec.copy(
+                        id = freshId,
+                        localTrack = spec.localTrack.copy(isAccessible = true, errorMessage = null)
+                    )
+                }
+            } else {
+                spec.copy(id = freshId)
+            }
+        }
+
+        _activePresetId.value = preset.id
+        _activePresetName.value = preset.name
+        _isPresetModified.value = false
+        updateLayers(preparedLayers, markPresetModified = false)
+
+        if (autoPlay && preparedLayers.isNotEmpty()) {
+            play()
+        } else {
+            startOrUpdateService()
+        }
+        return !hadMissingLocal
+    }
+
+    fun markSavedAsPreset(preset: MixPreset) {
+        _activePresetId.value = preset.id
+        _activePresetName.value = preset.name
+        _isPresetModified.value = false
+        schedulePersistSnapshot()
+        startOrUpdateService()
+    }
+
+    fun onPresetDeleted(deletedPresetId: String) {
+        if (_activePresetId.value == deletedPresetId) {
+            clearActivePresetReference()
+        }
+    }
+
+    private fun clearActivePresetReference() {
+        val hadReference = _activePresetId.value != null ||
+            _activePresetName.value != null ||
+            _isPresetModified.value
+        if (!hadReference) return
+        _activePresetId.value = null
+        _activePresetName.value = null
+        _isPresetModified.value = false
+        persistJob?.cancel()
+        scope.launch {
+            persistSnapshotNow()
+        }
+        startOrUpdateService()
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        sleepTimerController.start(minutes, currentSettings.fadeDurationSeconds)
+        startOrUpdateService()
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerController.cancel()
+        startOrUpdateService()
+    }
+
+    private fun markLocalLayerUnavailable(layerId: String, @StringRes reasonRes: Int) {
+        val localizedReason = localizedContext().getString(reasonRes)
+        val updated = _layers.value.map { layer ->
+            if (layer.id == layerId && layer.localTrack != null) {
+                layer.copy(
+                    localTrack = layer.localTrack.copy(
+                        isAccessible = false,
+                        errorMessage = localizedReason
+                    )
+                )
+            } else {
+                layer
+            }
+        }
+        _layers.value = updated
+        _events.tryEmit(UiText.Resource(reasonRes))
+        schedulePersistSnapshot()
+    }
+
+    private fun updateLayers(newLayers: List<SoundLayer>, markPresetModified: Boolean) {
+        _layers.value = newLayers
+        if (markPresetModified && _activePresetId.value != null) {
+            _isPresetModified.value = true
+        }
+        if (_isPlaying.value) {
+            ensureSynthThreadIfNeeded(newLayers)
+        }
+        syncLocalAudio()
+        if (_isPlaying.value) {
+            startOrUpdateService()
+        }
+        schedulePersistSnapshot()
+    }
+
+    private fun syncLocalAudio() {
+        val effectiveMaster = (playFadeMultiplier * duckMultiplier * timerFadeMultiplier).coerceIn(0f, 1f)
+        localAudioController.sync(_layers.value, _isPlaying.value, effectiveMaster)
+    }
+
+    private fun ensureSynthThreadIfNeeded(currentLayers: List<SoundLayer>) {
+        val needsSynth = currentLayers.any { it.type != SoundType.LOCAL_AUDIO }
+        if (!needsSynth) {
+            if (!_isPlaying.value) stopSynthThread()
+            return
+        }
+        if (synthRunning.get()) return
+
+        synthRunning.set(true)
+        synthThread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            val sampleRate = AmbientSynthesizer.SAMPLE_RATE
+            val minBufBytes = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(8192)
+
+            val track = try {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBufBytes * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            } catch (_: Exception) {
+                synthRunning.set(false)
+                _events.tryEmit(UiText.Resource(R.string.mix_audio_init_error))
+                return@Thread
+            }
+
+            audioTrack = track
+            val framesPerBlock = 1024
+            val pcmBuffer = ShortArray(framesPerBlock * 2)
+
+            try {
+                synthesizer.reset()
+                track.play()
+                while (synthRunning.get()) {
+                    val layersSnapshot = _layers.value
+                    val targetMaster = (playFadeMultiplier * duckMultiplier * timerFadeMultiplier)
+                        .coerceIn(0f, 1f)
+                    val fadeCoeff = when {
+                        currentSettings.fadeDurationSeconds <= 2 -> 0.0028f
+                        currentSettings.fadeDurationSeconds <= 5 -> 0.0014f
+                        else -> 0.0007f
+                    }
+                    synthesizer.renderFrames(
+                        outBuffer = pcmBuffer,
+                        frameCount = framesPerBlock,
+                        layers = layersSnapshot,
+                        targetMasterGain = targetMaster,
+                        fadeCoeff = fadeCoeff
+                    )
+                    val written = track.write(pcmBuffer, 0, pcmBuffer.size)
+                    if (written < 0) break
+                }
+            } catch (_: Exception) {
+                // Exit cleanly on teardown
+            } finally {
+                runCatching { track.pause() }
+                runCatching { track.flush() }
+                runCatching { track.release() }
+                if (audioTrack === track) {
+                    audioTrack = null
+                }
+            }
+        }, "SomniaSynthThread").apply { start() }
+    }
+
+    private fun stopSynthThread() {
+        synthRunning.set(false)
+        val thread = synthThread
+        synthThread = null
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(350) }
+        }
+    }
+
+    private fun startOrUpdateService() {
+        val shouldBePlaying = _isPlaying.value && _layers.value.isNotEmpty()
+        if (!shouldBePlaying && !SomniaPlaybackService.isRunning) return
+        val intent = Intent(context, SomniaPlaybackService::class.java).apply {
+            action = SomniaPlaybackService.ACTION_SYNC
+        }
+        try {
+            if (shouldBePlaying) {
+                ContextCompat.startForegroundService(context, intent)
+            } else {
+                context.startService(intent)
+            }
+        } catch (_: Exception) {
+            // Service might not be running yet when paused from background; safe to ignore.
+        }
+    }
+
+    private fun stopService() {
+        runCatching {
+            context.stopService(Intent(context, SomniaPlaybackService::class.java))
+        }
+    }
+
+    private fun schedulePersistSnapshot() {
+        persistJob?.cancel()
+        persistJob = scope.launch {
+            delay(250L)
+            persistSnapshotNow()
+        }
+    }
+
+    private suspend fun persistSnapshotNow() {
+        settingsRepository.saveMixSnapshot(
+            PersistedMixSnapshot(
+                layers = _layers.value,
+                activePresetId = _activePresetId.value,
+                activePresetName = _activePresetName.value,
+                isPresetModified = _isPresetModified.value
+            )
+        )
+    }
+
+    fun release() {
+        sleepTimerController.cancel()
+        pause(immediate = true)
+        localAudioController.releaseAll()
+    }
+}
