@@ -33,26 +33,101 @@ import com.example.model.SoundCategory
 import com.example.model.SoundType
 import com.example.ui.components.SoundOptionRow
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NatureSoundsScreen(
     activeSoundTypes: Set<SoundType>,
+    favoriteSoundTypes: Set<SoundType>,
     onBack: () -> Unit,
     onSelectNatureSound: (SoundType) -> Unit,
+    onToggleFavorite: (SoundType) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val natureTypes = remember {
-        SoundType.entries.filter { it.category == SoundCategory.NATURE }
+    CategorySoundsScreen(
+        category = SoundCategory.NATURE,
+        title = stringResource(R.string.category_nature),
+        backTestTag = "nature_sounds_back_button",
+        listTestTag = "nature_sounds_list",
+        activeSoundTypes = activeSoundTypes,
+        favoriteSoundTypes = favoriteSoundTypes,
+        onBack = onBack,
+        onSelectSound = onSelectNatureSound,
+        onToggleFavorite = onToggleFavorite,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun CozyTravelSoundsScreen(
+    activeSoundTypes: Set<SoundType>,
+    favoriteSoundTypes: Set<SoundType>,
+    onBack: () -> Unit,
+    onSelectSound: (SoundType) -> Unit,
+    onToggleFavorite: (SoundType) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CategorySoundsScreen(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        title = stringResource(R.string.category_cozy_travel),
+        backTestTag = "cozy_travel_sounds_back_button",
+        listTestTag = "cozy_travel_sounds_list",
+        activeSoundTypes = activeSoundTypes,
+        favoriteSoundTypes = favoriteSoundTypes,
+        onBack = onBack,
+        onSelectSound = onSelectSound,
+        onToggleFavorite = onToggleFavorite,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun MeditativeSoundsScreen(
+    activeSoundTypes: Set<SoundType>,
+    favoriteSoundTypes: Set<SoundType>,
+    onBack: () -> Unit,
+    onSelectSound: (SoundType) -> Unit,
+    onToggleFavorite: (SoundType) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CategorySoundsScreen(
+        category = SoundCategory.MEDITATIVE,
+        title = stringResource(R.string.category_meditative),
+        backTestTag = "meditative_sounds_back_button",
+        listTestTag = "meditative_sounds_list",
+        activeSoundTypes = activeSoundTypes,
+        favoriteSoundTypes = favoriteSoundTypes,
+        onBack = onBack,
+        onSelectSound = onSelectSound,
+        onToggleFavorite = onToggleFavorite,
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CategorySoundsScreen(
+    category: SoundCategory,
+    title: String,
+    backTestTag: String,
+    listTestTag: String,
+    activeSoundTypes: Set<SoundType>,
+    favoriteSoundTypes: Set<SoundType>,
+    onBack: () -> Unit,
+    onSelectSound: (SoundType) -> Unit,
+    onToggleFavorite: (SoundType) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val categoryTypes = remember(category) {
+        SoundType.entries.filter { it.category == category }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.category_nature)) },
+                title = { Text(title) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.testTag("nature_sounds_back_button")
+                        modifier = Modifier.testTag(backTestTag)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -77,9 +152,9 @@ fun NatureSoundsScreen(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxSize()
-                    .testTag("nature_sounds_list")
+                    .testTag(listTestTag)
             ) {
-                if (natureTypes.isEmpty()) {
+                if (categoryTypes.isEmpty()) {
                     item(key = "empty") {
                         Text(
                             text = stringResource(R.string.sound_empty_category),
@@ -89,11 +164,13 @@ fun NatureSoundsScreen(
                         )
                     }
                 } else {
-                    items(natureTypes, key = { it.name }) { type ->
+                    items(categoryTypes, key = { it.name }) { type ->
                         SoundOptionRow(
                             type = type,
                             inMix = type in activeSoundTypes,
-                            onClick = { onSelectNatureSound(type) }
+                            onClick = { onSelectSound(type) },
+                            isFavorite = type in favoriteSoundTypes,
+                            onToggleFavorite = { onToggleFavorite(type) }
                         )
                     }
                     item(key = "bottom_pad") {

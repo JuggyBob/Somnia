@@ -59,11 +59,12 @@ class LocalAudioController(
             val holder = players[layer.id] ?: createPlayerHolder(layer.id, track.uriString)
             if (holder != null) {
                 players[layer.id] = holder
-                val effective = if (isPlaying && !layer.isMuted) {
-                    (layer.volume.coerceIn(0f, 1f) * masterGain.coerceIn(0f, 1f))
-                } else {
-                    0f
-                }
+                val effective = computeEffectiveLocalVolume(
+                    layerVolume = layer.volume,
+                    masterGain = masterGain,
+                    isPlaying = isPlaying,
+                    isMuted = layer.isMuted
+                )
                 holder.targetVolume = effective
                 applyPlaybackState(holder, isPlaying && !layer.isMuted, effective)
             }
@@ -77,11 +78,12 @@ class LocalAudioController(
         for (layer in layers) {
             if (layer.type != SoundType.LOCAL_AUDIO) continue
             val holder = players[layer.id] ?: continue
-            val effective = if (isPlaying && !layer.isMuted) {
-                (layer.volume.coerceIn(0f, 1f) * masterGain.coerceIn(0f, 1f))
-            } else {
-                0f
-            }
+            val effective = computeEffectiveLocalVolume(
+                layerVolume = layer.volume,
+                masterGain = masterGain,
+                isPlaying = isPlaying,
+                isMuted = layer.isMuted
+            )
             holder.targetVolume = effective
             applyPlaybackState(holder, isPlaying && !layer.isMuted, effective)
         }
@@ -102,6 +104,7 @@ class LocalAudioController(
                 synchronized(this) {
                     holder.isPrepared = true
                     mp.isLooping = true
+                    holder.currentVolume = holder.targetVolume
                     mp.setVolume(holder.targetVolume, holder.targetVolume)
                     if (lastIsPlaying && holder.targetVolume > 0f) {
                         runCatching { mp.start() }
@@ -128,9 +131,9 @@ class LocalAudioController(
     private fun applyPlaybackState(holder: PlayerHolder, shouldPlay: Boolean, volume: Float) {
         if (!holder.isPrepared) return
         try {
-            holder.currentVolume += (volume - holder.currentVolume) * 0.45f
-            val applied = if (kotlin.math.abs(holder.currentVolume - volume) < 0.01f) volume else holder.currentVolume
-            holder.player.setVolume(applied, applied)
+            val clamped = volume.coerceIn(0f, 1f)
+            holder.currentVolume = clamped
+            holder.player.setVolume(clamped, clamped)
             if (shouldPlay) {
                 if (!holder.player.isPlaying) {
                     holder.player.start()
@@ -161,4 +164,14 @@ class LocalAudioController(
         players.clear()
         all.forEach { releaseHolder(it) }
     }
+}
+
+internal fun computeEffectiveLocalVolume(
+    layerVolume: Float,
+    masterGain: Float,
+    isPlaying: Boolean,
+    isMuted: Boolean
+): Float {
+    if (!isPlaying || isMuted) return 0f
+    return (layerVolume.coerceIn(0f, 1f) * masterGain.coerceIn(0f, 1f)).coerceIn(0f, 1f)
 }

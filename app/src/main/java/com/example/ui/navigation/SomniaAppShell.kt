@@ -54,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,13 +83,17 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.SomniaApplication
 import com.example.model.BinauralSettings
+import com.example.model.MixPreset
+import com.example.model.PresetTag
 import com.example.model.SoundType
 import com.example.model.localizedName
 import com.example.model.localizedPresetName
 import com.example.ui.components.SavePresetDialog
 import com.example.ui.components.UpdateReleaseDialog
+import com.example.ui.mix.BreathingGuideSheet
 import com.example.ui.mix.LayerDetailSheet
 import com.example.ui.mix.MixScreen
+import com.example.ui.mix.MixToneSheet
 import com.example.ui.mix.MixViewModel
 import com.example.ui.mix.SleepTimerSheet
 import com.example.ui.presets.PresetsScreen
@@ -105,8 +110,10 @@ import com.example.ui.soundbrowser.AddSoundScreen
 import com.example.ui.soundbrowser.BinauralPresetsViewModel
 import com.example.ui.soundbrowser.BinauralScreen
 import com.example.ui.soundbrowser.ColorNoisesScreen
+import com.example.ui.soundbrowser.CozyTravelSoundsScreen
 import com.example.ui.soundbrowser.LocalAudioBrowserSheet
 import com.example.ui.soundbrowser.LocalAudioBrowserViewModel
+import com.example.ui.soundbrowser.MeditativeSoundsScreen
 import com.example.ui.soundbrowser.NatureSoundsScreen
 import com.example.ui.theme.LocalExpressiveAnimations
 import kotlinx.coroutines.delay
@@ -133,6 +140,12 @@ sealed interface SomniaRoute {
 
     @Serializable
     data object NatureSounds : SomniaRoute
+
+    @Serializable
+    data object CozyTravelSounds : SomniaRoute
+
+    @Serializable
+    data object MeditativeSounds : SomniaRoute
 
     @Serializable
     data object BinauralBeats : SomniaRoute
@@ -201,10 +214,15 @@ fun SomniaAppShell(
     val context = LocalContext.current
 
     val mixViewModel: MixViewModel = viewModel(
-        factory = MixViewModel.Factory(app.audioEngine, app.presetRepository)
+        factory = MixViewModel.Factory(app.audioEngine, app.presetRepository, app.settingsRepository)
     )
     val presetsViewModel: PresetsViewModel = viewModel(
-        factory = PresetsViewModel.Factory(app.presetRepository, app.audioEngine)
+        factory = PresetsViewModel.Factory(
+            app.presetRepository,
+            app.binauralPresetRepository,
+            app.settingsRepository,
+            app.audioEngine
+        )
     )
     val localAudioViewModel: LocalAudioBrowserViewModel = viewModel(
         factory = LocalAudioBrowserViewModel.Factory(app.localAudioBrowserRepository)
@@ -215,12 +233,25 @@ fun SomniaAppShell(
 
     val mixUiState by mixViewModel.uiState.collectAsStateWithLifecycle()
     val presetsUiState by presetsViewModel.uiState.collectAsStateWithLifecycle()
+    val allUserPresets by app.presetRepository.userPresetsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val binauralPresets by binauralPresetsViewModel.presets.collectAsStateWithLifecycle()
     val lastSavedBinauralPresetId by binauralPresetsViewModel.lastSavedPresetId.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
+    val allAvailablePresets = remember(app.presetRepository.builtInPresets, allUserPresets, settings.pinnedBuiltInPresetIds) {
+        val builtIns = app.presetRepository.builtInPresets
+            .map { it.copy(isPinned = it.id in settings.pinnedBuiltInPresetIds) }
+            .sortedByDescending { it.isPinned }
+        val users = allUserPresets.sortedWith(
+            compareByDescending<MixPreset> { it.isPinned }.thenByDescending { it.createdAt }
+        )
+        builtIns + users
+    }
+
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showBreathingSheet by remember { mutableStateOf(false) }
+    var showToneSheet by remember { mutableStateOf(false) }
     var detailLayerId by remember { mutableStateOf<String?>(null) }
     var showLocalAudioSheet by remember { mutableStateOf(false) }
     var localAudioTargetLayerId by remember { mutableStateOf<String?>(null) }
@@ -443,24 +474,64 @@ fun SomniaAppShell(
                                     navController.navigate(SomniaRoute.AddSound)
                                 },
                                 onOpenSleepTimer = { showSleepTimerSheet = true },
+                                onOpenBreathingGuide = { showBreathingSheet = true },
+                                onOpenToneSheet = { showToneSheet = true },
                                 onOpenLayerDetails = { layerId -> detailLayerId = layerId },
                                 onLayerVolumeChange = mixViewModel::setLayerVolume,
                                 onToggleLayerMute = mixViewModel::toggleLayerMute,
                                 onRemoveLayer = mixViewModel::removeLayer,
                                 onOpenSavePresetDialog = { showSavePresetDialog = true },
-                                onClearAllLayers = mixViewModel::clearAll
+                                onClearAllLayers = mixViewModel::clearAll,
+                                onSurpriseMix = {
+                                    requestNotificationPermissionIfNeeded()
+                                    val hadPrevious = mixViewModel.generateSurpriseMix()
+                                    uiScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = context.getString(R.string.mix_surprise_created),
+                                            actionLabel = if (hadPrevious) context.getString(R.string.action_undo) else null,
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (res == SnackbarResult.ActionPerformed) {
+                                            mixViewModel.undoSurpriseMix()
+                                        }
+                                    }
+                                }
                             )
                         }
 
                         // Sound picker category chooser & focused subscreens
                         composable<SomniaRoute.AddSound> {
+                            val activeTypes = mixUiState.layers.map { it.type }.toSet()
                             AddSoundScreen(
+                                activeSoundTypes = activeTypes,
+                                favoriteSoundTypes = mixUiState.favoriteSounds,
                                 onBack = { navController.popBackStack() },
+                                onSelectSound = { type ->
+                                    val alreadyPresent = type in activeTypes
+                                    mixViewModel.addSound(type)
+                                    navController.popBackStack<SomniaRoute.Mix>(inclusive = false)
+                                    val soundLabel = context.getString(type.titleRes)
+                                    showQuickToast(
+                                        if (alreadyPresent) {
+                                            context.getString(R.string.mix_toast_already_in_mix, soundLabel)
+                                        } else {
+                                            context.getString(R.string.mix_toast_added_sound, soundLabel)
+                                        }
+                                    )
+                                },
+                                onToggleFavorite = mixViewModel::toggleFavoriteSound,
                                 onOpenColorNoises = {
                                     navController.navigate(SomniaRoute.ColorNoises)
                                 },
                                 onOpenNatureSounds = {
                                     navController.navigate(SomniaRoute.NatureSounds)
+                                },
+                                onOpenCozyTravelSounds = {
+                                    navController.navigate(SomniaRoute.CozyTravelSounds)
+                                },
+                                onOpenMeditativeSounds = {
+                                    navController.navigate(SomniaRoute.MeditativeSounds)
                                 },
                                 onOpenBinauralBeats = {
                                     navController.navigate(SomniaRoute.BinauralBeats)
@@ -475,6 +546,7 @@ fun SomniaAppShell(
                         composable<SomniaRoute.ColorNoises> {
                             ColorNoisesScreen(
                                 activeSoundTypes = mixUiState.layers.map { it.type }.toSet(),
+                                favoriteSoundTypes = mixUiState.favoriteSounds,
                                 onBack = { navController.popBackStack() },
                                 onSelectNoise = { type ->
                                     val alreadyPresent = mixUiState.layers.any { it.type == type }
@@ -488,13 +560,15 @@ fun SomniaAppShell(
                                             context.getString(R.string.mix_toast_added_sound, soundLabel)
                                         }
                                     )
-                                }
+                                },
+                                onToggleFavorite = mixViewModel::toggleFavoriteSound
                             )
                         }
 
                         composable<SomniaRoute.NatureSounds> {
                             NatureSoundsScreen(
                                 activeSoundTypes = mixUiState.layers.map { it.type }.toSet(),
+                                favoriteSoundTypes = mixUiState.favoriteSounds,
                                 onBack = { navController.popBackStack() },
                                 onSelectNatureSound = { type ->
                                     val alreadyPresent = mixUiState.layers.any { it.type == type }
@@ -508,7 +582,52 @@ fun SomniaAppShell(
                                             context.getString(R.string.mix_toast_added_sound, soundLabel)
                                         }
                                     )
-                                }
+                                },
+                                onToggleFavorite = mixViewModel::toggleFavoriteSound
+                            )
+                        }
+
+                        composable<SomniaRoute.CozyTravelSounds> {
+                            CozyTravelSoundsScreen(
+                                activeSoundTypes = mixUiState.layers.map { it.type }.toSet(),
+                                favoriteSoundTypes = mixUiState.favoriteSounds,
+                                onBack = { navController.popBackStack() },
+                                onSelectSound = { type ->
+                                    val alreadyPresent = mixUiState.layers.any { it.type == type }
+                                    mixViewModel.addSound(type)
+                                    navController.popBackStack<SomniaRoute.Mix>(inclusive = false)
+                                    val soundLabel = context.getString(type.titleRes)
+                                    showQuickToast(
+                                        if (alreadyPresent) {
+                                            context.getString(R.string.mix_toast_already_in_mix, soundLabel)
+                                        } else {
+                                            context.getString(R.string.mix_toast_added_sound, soundLabel)
+                                        }
+                                    )
+                                },
+                                onToggleFavorite = mixViewModel::toggleFavoriteSound
+                            )
+                        }
+
+                        composable<SomniaRoute.MeditativeSounds> {
+                            MeditativeSoundsScreen(
+                                activeSoundTypes = mixUiState.layers.map { it.type }.toSet(),
+                                favoriteSoundTypes = mixUiState.favoriteSounds,
+                                onBack = { navController.popBackStack() },
+                                onSelectSound = { type ->
+                                    val alreadyPresent = mixUiState.layers.any { it.type == type }
+                                    mixViewModel.addSound(type)
+                                    navController.popBackStack<SomniaRoute.Mix>(inclusive = false)
+                                    val soundLabel = context.getString(type.titleRes)
+                                    showQuickToast(
+                                        if (alreadyPresent) {
+                                            context.getString(R.string.mix_toast_already_in_mix, soundLabel)
+                                        } else {
+                                            context.getString(R.string.mix_toast_added_sound, soundLabel)
+                                        }
+                                    )
+                                },
+                                onToggleFavorite = mixViewModel::toggleFavoriteSound
                             )
                         }
 
@@ -542,20 +661,32 @@ fun SomniaAppShell(
                         composable<SomniaRoute.Presets> {
                             PresetsScreen(
                                 uiState = presetsUiState,
+                                onSelectTagFilter = presetsViewModel::setTagFilter,
                                 onLoadPreset = { preset ->
                                     requestNotificationPermissionIfNeeded()
                                     presetsViewModel.loadPreset(preset) {
                                         navigateTopLevel(TopLevelDestinations.first())
                                     }
                                 },
-                                onSaveCurrentMix = { name ->
+                                onSaveCurrentMix = { name, tag ->
                                     presetsViewModel.saveCurrentMix(
                                         name = name,
-                                        fallbackName = context.getString(R.string.presets_default_custom_name)
+                                        fallbackName = context.getString(R.string.presets_default_custom_name),
+                                        tag = tag
                                     )
                                 },
                                 onRenamePreset = presetsViewModel::renamePreset,
-                                onDeletePreset = presetsViewModel::deletePreset
+                                onUpdatePresetTag = presetsViewModel::updatePresetTag,
+                                onTogglePinned = presetsViewModel::togglePinned,
+                                onDeletePreset = presetsViewModel::deletePreset,
+                                onBuildBackupJson = presetsViewModel::buildBackupJson,
+                                onImportBackupJson = { raw ->
+                                    presetsViewModel.importBackupJson(
+                                        rawJson = raw,
+                                        fallbackName = context.getString(R.string.presets_default_custom_name)
+                                    )
+                                },
+                                onEmitMessage = presetsViewModel::emitMessage
                             )
                         }
 
@@ -613,9 +744,14 @@ fun SomniaAppShell(
                         composable<SomniaRoute.SettingsPlayback> {
                             PlaybackSettingsScreen(
                                 settings = settings,
+                                availablePresets = allAvailablePresets,
                                 onBack = { navController.popBackStack() },
                                 onDefaultTimerChange = settingsViewModel::setDefaultTimerMinutes,
-                                onPauseOnHeadphonesChange = settingsViewModel::setPauseOnHeadphonesDisconnected
+                                onPauseOnHeadphonesChange = settingsViewModel::setPauseOnHeadphonesDisconnected,
+                                onBedtimeReminderEnabledChange = settingsViewModel::setBedtimeReminderEnabled,
+                                onBedtimeTimeChange = settingsViewModel::setBedtimeTime,
+                                onBedtimeFadeInSecondsChange = settingsViewModel::setBedtimeFadeInSeconds,
+                                onBedtimePresetIdChange = settingsViewModel::setBedtimePresetId
                             )
                         }
 
@@ -624,7 +760,9 @@ fun SomniaAppShell(
                                 settings = settings,
                                 onBack = { navController.popBackStack() },
                                 onFadeDurationChange = settingsViewModel::setFadeDurationSeconds,
-                                onResumeAfterInterruptionChange = settingsViewModel::setResumeAfterInterruption
+                                onResumeAfterInterruptionChange = settingsViewModel::setResumeAfterInterruption,
+                                onMasterWarmthChange = settingsViewModel::setMasterWarmth,
+                                onOrganicDriftChange = settingsViewModel::setOrganicDrift
                             )
                         }
 
@@ -653,9 +791,37 @@ fun SomniaAppShell(
     if (showSleepTimerSheet) {
         SleepTimerSheet(
             timerState = mixUiState.timerState,
+            focusState = mixUiState.focusState,
+            availablePresets = allAvailablePresets,
             onStartOrUpdateTimer = mixViewModel::startTimer,
             onCancelTimer = mixViewModel::cancelTimer,
+            onStartFocusTimer = { config ->
+                requestNotificationPermissionIfNeeded()
+                mixViewModel.startFocusTimer(config)
+            },
+            onCancelFocusTimer = mixViewModel::cancelFocusTimer,
             onDismiss = { showSleepTimerSheet = false }
+        )
+    }
+
+    if (showBreathingSheet) {
+        BreathingGuideSheet(
+            onPlayPhaseChime = { pitchHz -> mixViewModel.playChimeCue(pitchHz) },
+            onDismiss = { showBreathingSheet = false }
+        )
+    }
+
+    if (showToneSheet) {
+        MixToneSheet(
+            masterWarmth = mixUiState.masterWarmth,
+            organicDrift = mixUiState.organicDrift,
+            onWarmthChange = mixViewModel::setMasterWarmth,
+            onOrganicDriftChange = mixViewModel::setOrganicDrift,
+            onReset = {
+                mixViewModel.setMasterWarmth(0f)
+                mixViewModel.setOrganicDrift(false)
+            },
+            onDismiss = { showToneSheet = false }
         )
     }
 
@@ -712,12 +878,21 @@ fun SomniaAppShell(
             initialName = mixUiState.activePresetName?.let {
                 localizedPresetName(context, mixUiState.activePresetId, it)
             } ?: "",
+            initialTag = PresetTag.GENERAL,
             onDismiss = { showSavePresetDialog = false },
             onConfirm = { name ->
                 showSavePresetDialog = false
                 mixViewModel.saveCurrentMixAsPreset(
                     name = name,
                     fallbackName = context.getString(R.string.presets_default_custom_name)
+                )
+            },
+            onConfirmWithTag = { name, tag ->
+                showSavePresetDialog = false
+                mixViewModel.saveCurrentMixAsPreset(
+                    name = name,
+                    fallbackName = context.getString(R.string.presets_default_custom_name),
+                    tag = tag
                 )
             }
         )

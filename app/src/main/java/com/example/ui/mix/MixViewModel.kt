@@ -6,9 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.SomniaAudioEngine
 import com.example.data.PresetRepository
+import com.example.data.SettingsRepository
 import com.example.model.AmbientParameters
 import com.example.model.BinauralSettings
+import com.example.model.FocusConfig
+import com.example.model.FocusTimerState
 import com.example.model.LocalAudioTrack
+import com.example.model.PresetTag
 import com.example.model.SleepTimerState
 import com.example.model.SoundLayer
 import com.example.model.SoundType
@@ -28,12 +32,17 @@ data class MixUiState(
     val activePresetId: String? = null,
     val activePresetName: String? = null,
     val isPresetModified: Boolean = false,
-    val timerState: SleepTimerState = SleepTimerState()
+    val timerState: SleepTimerState = SleepTimerState(),
+    val focusState: FocusTimerState = FocusTimerState(),
+    val masterWarmth: Float = 0f,
+    val organicDrift: Boolean = false,
+    val favoriteSounds: Set<SoundType> = emptySet()
 )
 
 class MixViewModel(
     private val audioEngine: SomniaAudioEngine,
-    private val presetRepository: PresetRepository
+    private val presetRepository: PresetRepository,
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
@@ -45,16 +54,23 @@ class MixViewModel(
         audioEngine.activePresetId,
         audioEngine.activePresetName,
         audioEngine.isPresetModified,
-        audioEngine.timerState
+        audioEngine.timerState,
+        audioEngine.focusState,
+        settingsRepository.settingsFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
+        val settings = values[7] as com.example.model.AppSettings
         MixUiState(
             layers = values[0] as List<SoundLayer>,
             isPlaying = values[1] as Boolean,
             activePresetId = values[2] as String?,
             activePresetName = values[3] as String?,
             isPresetModified = values[4] as Boolean,
-            timerState = values[5] as SleepTimerState
+            timerState = values[5] as SleepTimerState,
+            focusState = values[6] as FocusTimerState,
+            masterWarmth = settings.masterWarmth,
+            organicDrift = settings.organicDrift,
+            favoriteSounds = settings.favoriteSoundTypes
         )
     }.stateIn(
         scope = viewModelScope,
@@ -95,11 +111,37 @@ class MixViewModel(
 
     fun cancelTimer() = audioEngine.cancelSleepTimer()
 
-    fun saveCurrentMixAsPreset(name: String, fallbackName: String = "Custom Mix") {
+    fun startFocusTimer(config: FocusConfig) = audioEngine.startFocusTimer(config)
+
+    fun cancelFocusTimer() = audioEngine.cancelFocusTimer()
+
+    fun playChimeCue(pitchHz: Double = 528.0) = audioEngine.playChimeCue(pitchHz)
+
+    fun setMasterWarmth(warmth: Float) {
+        viewModelScope.launch { settingsRepository.setMasterWarmth(warmth) }
+    }
+
+    fun setOrganicDrift(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setOrganicDrift(enabled) }
+    }
+
+    fun toggleFavoriteSound(type: SoundType) {
+        viewModelScope.launch { settingsRepository.toggleFavoriteSound(type) }
+    }
+
+    fun generateSurpriseMix(): Boolean = audioEngine.generateSurpriseMix()
+
+    fun undoSurpriseMix() = audioEngine.undoSurpriseMix()
+
+    fun saveCurrentMixAsPreset(
+        name: String,
+        fallbackName: String = "Custom Mix",
+        tag: PresetTag = PresetTag.GENERAL
+    ) {
         val currentLayers = audioEngine.layers.value
         if (currentLayers.isEmpty()) return
         viewModelScope.launch {
-            val saved = presetRepository.savePreset(name, currentLayers, fallbackName)
+            val saved = presetRepository.savePreset(name, currentLayers, fallbackName, tag = tag)
             audioEngine.markSavedAsPreset(saved)
             _messages.tryEmit(UiText.Resource(R.string.presets_toast_saved, saved.name))
         }
@@ -107,11 +149,12 @@ class MixViewModel(
 
     class Factory(
         private val audioEngine: SomniaAudioEngine,
-        private val presetRepository: PresetRepository
+        private val presetRepository: PresetRepository,
+        private val settingsRepository: SettingsRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MixViewModel(audioEngine, presetRepository) as T
+            return MixViewModel(audioEngine, presetRepository, settingsRepository) as T
         }
     }
 }

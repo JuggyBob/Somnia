@@ -53,8 +53,10 @@ import com.example.ui.components.SoundOptionRow
 @Composable
 fun ColorNoisesScreen(
     activeSoundTypes: Set<SoundType>,
+    favoriteSoundTypes: Set<SoundType>,
     onBack: () -> Unit,
     onSelectNoise: (SoundType) -> Unit,
+    onToggleFavorite: (SoundType) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val noiseTypes = remember {
@@ -110,7 +112,9 @@ fun ColorNoisesScreen(
                         SoundOptionRow(
                             type = type,
                             inMix = type in activeSoundTypes,
-                            onClick = { onSelectNoise(type) }
+                            onClick = { onSelectNoise(type) },
+                            isFavorite = type in favoriteSoundTypes,
+                            onToggleFavorite = { onToggleFavorite(type) }
                         )
                     }
 

@@ -18,7 +18,9 @@ data class PresetEntity(
     val name: String,
     val description: String,
     val layersJson: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val tag: String = "GENERAL",
+    val isPinned: Boolean = false
 )
 
 @Entity(tableName = "binaural_presets")
@@ -32,7 +34,7 @@ data class BinauralPresetEntity(
 
 @Dao
 interface PresetDao {
-    @Query("SELECT * FROM user_presets ORDER BY createdAt DESC")
+    @Query("SELECT * FROM user_presets ORDER BY isPinned DESC, createdAt DESC")
     fun observeAll(): Flow<List<PresetEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -40,6 +42,12 @@ interface PresetDao {
 
     @Query("UPDATE user_presets SET name = :newName WHERE id = :id")
     suspend fun rename(id: String, newName: String)
+
+    @Query("UPDATE user_presets SET tag = :tag WHERE id = :id")
+    suspend fun updateTag(id: String, tag: String)
+
+    @Query("UPDATE user_presets SET isPinned = :isPinned WHERE id = :id")
+    suspend fun updatePinned(id: String, isPinned: Boolean)
 
     @Query("DELETE FROM user_presets WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -59,7 +67,7 @@ interface BinauralPresetDao {
 
 @Database(
     entities = [PresetEntity::class, BinauralPresetEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SomniaDatabase : RoomDatabase() {
@@ -80,6 +88,17 @@ abstract class SomniaDatabase : RoomDatabase() {
                         PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `user_presets` ADD COLUMN `tag` TEXT NOT NULL DEFAULT 'GENERAL'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `user_presets` ADD COLUMN `isPinned` INTEGER NOT NULL DEFAULT 0"
                 )
             }
         }

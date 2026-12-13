@@ -9,9 +9,9 @@ Describe what this pull request changes and why.
 - [ ] Documentation / repository maintenance
 
 ## Checklist
-- [ ] Core experience remains offline-first (no accounts, analytics, or network calls)
+- [ ] Core audio & presets remain offline-first (no accounts, analytics, or mandatory network calls)
 - [ ] Interactive controls keep at least 48dp touch targets and accessibility descriptions
 - [ ] User-facing strings are localized across all 10 supported languages (`res/values*/strings.xml`)
 - [ ] Animations honor `LocalExpressiveAnimations` and system reduced-motion settings
-- [ ] Checked layout on narrow screens, larger system font scales, and selectable fonts (where UI changed)
+- [ ] Checked layout and dialog scrolling on narrow screens, larger system font scales, and selectable fonts (where UI changed)
 - [ ] Ran `gradle :app:assembleDebug` and unit tests (`com.example.SomniaDspUnitTest`, `com.example.ExampleUnitTest`) locally

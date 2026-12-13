@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,18 +102,19 @@ fun BinauralControlsContent(
     var rightInput by remember(settings.rightHz) { mutableStateOf(formatHz(settings.rightHz)) }
     var leftError by remember { mutableStateOf(false) }
     var rightError by remember { mutableStateOf(false) }
+    var presetSelectionTick by remember { mutableIntStateOf(0) }
     var pendingDeletePreset by remember { mutableStateOf<BinauralPreset?>(null) }
 
-    LaunchedEffect(settings.leftHz) {
+    LaunchedEffect(settings.leftHz, presetSelectionTick) {
         val parsed = parseHzInput(leftInput)
-        if (parsed == null || abs(parsed - settings.leftHz) > 0.05f) {
+        if (parsed == null || abs(parsed - settings.leftHz) > 0.05f || leftError) {
             leftInput = formatHz(settings.leftHz)
             leftError = false
         }
     }
-    LaunchedEffect(settings.rightHz) {
+    LaunchedEffect(settings.rightHz, presetSelectionTick) {
         val parsed = parseHzInput(rightInput)
-        if (parsed == null || abs(parsed - settings.rightHz) > 0.05f) {
+        if (parsed == null || abs(parsed - settings.rightHz) > 0.05f || rightError) {
             rightInput = formatHz(settings.rightHz)
             rightError = false
         }
@@ -153,7 +155,10 @@ fun BinauralControlsContent(
             settings = settings,
             lastSavedPresetId = lastSavedPresetId,
             expressive = expressive,
-            onSelectPreset = { onUpdate(it.settings) },
+            onSelectPreset = {
+                presetSelectionTick++
+                onUpdate(it.settings)
+            },
             onRequestDeletePreset = if (onDeletePreset != null) {
                 { preset -> pendingDeletePreset = preset }
             } else {

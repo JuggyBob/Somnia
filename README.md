@@ -1,22 +1,10 @@
-<div align="center">
+# Somnia
 
-<h1 align="center">Somnia</h1>
-
-<a href="https://github.com/JuggyBob/Somnia/releases/latest">
-  <img src="https://img.shields.io/github/v/release/JuggyBob/Somnia?label=Download&color=2ea44f&style=flat&logo=github" alt="Latest release" />
-</a>
-<img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat&logo=android&logoColor=white" alt="Android 7.0+" />
-<img src="https://img.shields.io/badge/Target%20SDK-36-3DDC84?style=flat" alt="Target SDK 36" />
-<img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat&logo=kotlin&logoColor=white" alt="Kotlin + Jetpack Compose" />
-<img src="https://img.shields.io/badge/License-MIT-D22128?style=flat" alt="MIT License" />
-
-</div>
-
-Somnia is an offline Android sound mixer for sleep, focus, and relaxation built with Kotlin and Jetpack Compose. Combine locally synthesized color noises, ambient nature soundscapes, stereo binaural beats, and audio files from your device—without accounts, analytics, or internet connectivity.
+Somnia is an Android sound mixer for sleep, focus, and relaxation built with Kotlin and Jetpack Compose. Combine locally synthesized color noises, nature soundscapes, cozy indoor and travel ambiences, meditative harmonics, stereo binaural beats, and audio files from your device—with an offline-first audio core, no user accounts, and no analytics.
 
 ## Screenshots
 
-<!-- Add your 6 screenshots to docs/screenshots/ using the filenames below (or update the paths). -->
+<!-- Screenshots captured from v1.1.0 on the SomniaAVD emulator (Android 16 / API 36, 1080x2400). -->
 
 | Mix | Add Sound | Binaural Beats |
 | :---: | :---: | :---: |
@@ -26,14 +14,27 @@ Somnia is an offline Android sound mixer for sleep, focus, and relaxation built 
 
 ## Features
 
-- **Real-time procedural audio mixer (`AmbientSynthesizer`)**
+- **Real-time procedural audio mixer (`AmbientSynthesizer`) — 36 sound types across 6 categories**
   - **7 color noises:** White, Pink, Brown, Blue, Violet, Gray, and Green noise.
-  - **10 nature & ambient soundscapes:** Rain, Light Rain, Distant Thunder (with optional thunder events), Ocean Waves, Flowing Stream, Wind, Night Ambience, Fire, Fan Hum, and Train Cabin.
-  - **Tones & binaural beats:** Stereo-isolated left/right frequency synthesis with starting & user-saved binaural presets (with 2×2 horizontal paging when more than 4 presets exist) and fine-grained Hz controls.
-  - **Per-layer controls:** Volume, mute/unmute, and sound-specific shaping parameters with soft-clipping stereo output.
-- **Local device audio:** Browse downloaded audio with responsive search/sort controls or pick a single track via the Android system document picker without broad storage permissions.
-- **Separate mix & binaural presets:** Built-in and user-saved full-mix presets (`MixPreset`) plus standalone binaural-only frequency presets (`BinauralPreset`) stored locally with Room. Deleting an active mix preset clears its name from the Mix screen without interrupting playback.
-- **Sleep timer & playback service:** Sleep timer with balanced preset durations (`15`, `30`, `45`, `60`, `90 min`) and smooth fade-out, foreground `mediaPlayback` service with `MediaSession` controls, audio focus handling, automatic pause on headphone disconnect, and clean timer cancellation on explicit Stop.
+  - **14 nature & weather soundscapes:** Steady Rain, Light Rain, Rain on Roof, Heavy Downpour, Distant Thunder (with optional thunder events), Ocean Waves, Flowing Stream, Waterfall, Wind Through Trees, Blizzard Wind, Rustling Leaves, Night Ambience, Pond Frogs, and Summer Cicadas.
+  - **10 cozy, home & travel ambiences:** Fireplace, Pellet Stove (periodic auger hum + dropping pellet clicks), Fan Hum, Washing Machine, Clock Tick, Heartbeat (45–80 BPM), Train Cabin, Airplane Cabin, Car in Rain, and Spaceship Hum.
+  - **3 meditative & harmonic textures:** Singing Bowl, Wind Chimes, and Warm Drone Pad.
+  - **Tones & binaural beats:** Stereo-isolated left/right frequency synthesis (40–600 Hz, 0.5–40 Hz beat) with built-in & user-saved binaural presets (with 2×2 horizontal paging when more than 4 presets exist) and fine-grained Hz controls.
+  - **Mix-level & per-layer shaping:** Per-layer volume, mute/unmute, and sound-specific parameters plus global **Mix Tone** controls (**Master Warmth** low-pass warmth and **Organic Drift** subtle variation) with soft-clipping stereo output.
+  - **Sound search, favorites & "Surprise me" mixes:** Filter all 36 sounds from **Add Sound**, star favorite sounds into a pinned top section, or generate cohesive 2- to 3-layer mixes in one tap with Snackbar **Undo**.
+- **Local device audio:** Browse downloaded audio with search/sort controls or pick a single track via the Android system document picker without broad storage permissions, mixed cleanly alongside procedural layers.
+- **Separate mix & binaural presets + backup/share:**
+  - Built-in (`5`) and user-saved full-mix presets (`MixPreset`) plus standalone binaural-only frequency presets (`BinauralPreset`) stored locally in Room.
+  - Tag presets (`General`, `Sleep`, `Study`, `Relax`), filter by tag, pin favorites to the top (the top two pinned/featured presets appear on the home screen widget), and export/import or share backups via `somnia-presets-v1` JSON.
+- **Sleep Timer, Focus / Pomodoro Mode & Guided Breathing:**
+  - **Sleep Timer:** Quick presets (`15`, `30`, `45`, `60`, `90 min`) or custom `1–480 min` countdown with smooth configurable fade-out and clean cancellation on explicit Stop.
+  - **Focus / Pomodoro Timer:** Configurable focus/break intervals (`2`, `4`, `6`, or continuous cycles), optional transition chimes, break pause or dedicated break preset with automatic restoration of your custom mix when returning to focus, and foreground service support across screen-off breaks.
+  - **Guided Breathing:** Visual breathing orb (`4-7-8 Relax`, `4-4-4-4 Box`, `5-5 Calm`) with optional gentle phase chimes.
+- **Bedtime Wind-Down & System Controls:**
+  - **Bedtime Reminder:** Daily scheduled notification with a **Start Mix** gentle fade-in action (`5–120s`, `30s` default) using your current mix or a chosen preset, automatically rescheduled across device reboots and time/timezone changes.
+  - **Android Quick Settings Tile & Home Screen Widget:** Play/pause or open Somnia from the Quick Settings shade, or toggle playback, check active sleep/focus timers, and launch top presets from the home screen widget.
+  - **Foreground Playback Service:** `mediaPlayback` service with `MediaSession` lockscreen/notification controls, audio focus handling, automatic pause on headphone disconnect, and partial wake lock during active playback or focus sessions.
+- **Optional GitHub Releases Update Checker:** Check manually or automatically on launch under **Settings → About → Updates** against `api.github.com/repos/JuggyBob/Somnia/releases/latest` (404 / no releases handled quietly as up-to-date; newer versions present Markdown release notes and launch the APK/release link in an external handler).
 - **10-language in-app localization:** Switch between System default and English, Deutsch, Italiano, Français, Español, Português (Brasil), 简体中文, 日本語, हिन्दी, or Русский under **Settings → Appearance → Language**, with bundled vector flag icons and Android 13+ system App Language sync.
 - **Personalization & accessibility:**
   - Light, Dark, AMOLED true-black, and Follow-system themes with preset or custom accent colors.
@@ -46,16 +47,17 @@ For a detailed module, DSP, persistence, and lifecycle breakdown, see [ARCHITECT
 
 ```text
 app/src/main/java/com/example/
-├── audio/          # Procedural stereo PCM DSP, MediaPlayer mixing, sleep timer, foreground service
-├── data/           # Room v2 database, mix/binaural preset repos, DataStore settings, locale & MediaStore
-├── model/          # Sound layers, mix & binaural presets, language/font catalogs, settings models
+├── audio/          # Procedural stereo PCM DSP, curated mix generator, MediaPlayer mixing, timers, bedtime & foreground service
+├── data/           # Room v3 database, mix/binaural preset repos, JSON backup codec, DataStore settings, updates, locale & MediaStore
+├── model/          # Sound layers (36 types), mix & binaural presets, timers, language/font catalogs, settings models
+├── system/         # Android Quick Settings TileService & AppWidgetProvider home screen widget
 └── ui/
-    ├── components/ # Shared rows, sliders, horizontally paged binaural preset grid, dialogs
-    ├── mix/        # Mix screen, layer detail sheet, and sleep timer sheet
+    ├── components/ # Shared rows, sliders, horizontally paged binaural preset grid, update & save dialogs
+    ├── mix/        # Mix screen, layer detail sheet, mix tone sheet, breathing guide sheet, sleep/focus timer sheet
     ├── navigation/ # Navigation Compose shell & adaptive NavigationBar / NavigationRail
-    ├── presets/    # Built-in and user full-mix preset management
-    ├── settings/   # Settings overview, Appearance, Font picker, Playback, Audio, Support, About
-    ├── soundbrowser/ # Category chooser, focused sound-type subscreens, binaural presets VM
+    ├── presets/    # Built-in & user full-mix presets, tags, pinning, and JSON backup import/export
+    ├── settings/   # Settings overview, Appearance, Font picker, Playback & Bedtime, Audio, Support, About & Updates
+    ├── soundbrowser/ # Category chooser, sound-category subscreens, binaural presets VM, local audio browser
     └── theme/      # Dynamic/custom Material 3 color schemes, script-aware typography, motion tokens
 ```
 
@@ -63,12 +65,13 @@ app/src/main/java/com/example/
 
 - **Language:** Kotlin (`compileSdk = 36`, `minSdk = 24`, `targetSdk = 36`)
 - **UI:** Jetpack Compose, Material 3, Navigation Compose (`kotlinx.serialization` routes)
-- **Persistence:** Room + KSP (`version = 2`, mix & binaural presets), Jetpack DataStore Preferences (settings & active mix snapshot)
+- **Persistence:** Room + KSP (`version = 3`, mix & binaural presets), Jetpack DataStore Preferences (settings & active mix snapshot)
+- **System Integration:** Foreground `mediaPlayback` Service + `MediaSession`, `TileService`, `AppWidgetProvider`, `AlarmManager` + `BOOT_COMPLETED` receiver
 - **Build:** Android Gradle Plugin `9.1.1`, Gradle `9.3.1`, JDK 17+
 
 ## Building & Running Tests
 
-> Note: This repository uses `gradle/wrapper/gradle-wrapper.properties` (Gradle `9.3.1`) without a checked-in `gradlew` script. Open the project in Android Studio or run with Gradle `9.3.1` installed on your `PATH`. On a fresh clone, decode `debug.keystore.base64` once so `debugConfig` signing can locate `debug.keystore`.
+> Note: The repository is configured for Gradle `9.3.1` (`gradle/wrapper/gradle-wrapper.properties`). You can run `gradle` directly if installed on your `PATH`, or `./gradlew` in environments where the wrapper script is provisioned. On a fresh clone, decode `debug.keystore.base64` once so `debugConfig` signing can locate `debug.keystore`.
 
 ```bash
 # Decode the debug keystore on a fresh clone (gitignored)
@@ -77,7 +80,7 @@ base64 -d debug.keystore.base64 > debug.keystore
 # Build debug APK
 gradle :app:assembleDebug
 
-# Run pure-JVM unit tests (DSP, sleep timer, presets, localization, typography & support metadata)
+# Run pure-JVM unit tests (DSP, timers, local mixing, presets, update comparator, localization, typography & support metadata)
 gradle :app:testDebugUnitTest --tests com.example.SomniaDspUnitTest --tests com.example.ExampleUnitTest
 ```
 

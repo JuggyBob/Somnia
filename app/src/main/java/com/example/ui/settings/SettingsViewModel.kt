@@ -165,6 +165,30 @@ class SettingsViewModel(
         viewModelScope.launch { repository.setAutoCheckUpdates(enabled) }
     }
 
+    fun setMasterWarmth(warmth: Float) {
+        viewModelScope.launch { repository.setMasterWarmth(warmth) }
+    }
+
+    fun setOrganicDrift(enabled: Boolean) {
+        viewModelScope.launch { repository.setOrganicDrift(enabled) }
+    }
+
+    fun setBedtimeReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setBedtimeReminderEnabled(enabled) }
+    }
+
+    fun setBedtimeTime(hour: Int, minute: Int) {
+        viewModelScope.launch { repository.setBedtimeTime(hour, minute) }
+    }
+
+    fun setBedtimeFadeInSeconds(seconds: Int) {
+        viewModelScope.launch { repository.setBedtimeFadeInSeconds(seconds) }
+    }
+
+    fun setBedtimePresetId(presetId: String?) {
+        viewModelScope.launch { repository.setBedtimePresetId(presetId) }
+    }
+
     class Factory(
         private val repository: SettingsRepository,
         private val updateRepository: AppUpdateRepository = AppUpdateRepository()

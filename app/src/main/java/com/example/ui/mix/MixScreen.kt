@@ -46,13 +46,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -114,12 +119,15 @@ fun MixScreen(
     onTogglePlayPause: () -> Unit,
     onOpenAddSound: () -> Unit,
     onOpenSleepTimer: () -> Unit,
+    onOpenBreathingGuide: () -> Unit,
+    onOpenToneSheet: () -> Unit,
     onOpenLayerDetails: (String) -> Unit,
     onLayerVolumeChange: (String, Float) -> Unit,
     onToggleLayerMute: (String) -> Unit,
     onRemoveLayer: (String) -> Unit,
     onOpenSavePresetDialog: () -> Unit,
     onClearAllLayers: () -> Unit,
+    onSurpriseMix: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var overflowExpanded by remember { mutableStateOf(false) }
@@ -129,7 +137,9 @@ fun MixScreen(
             title = {
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineSmall
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             },
             colors = TopAppBarDefaults.topAppBarColors(
@@ -137,10 +147,32 @@ fun MixScreen(
             ),
             actions = {
                 val expressiveMotion = LocalExpressiveAnimations.current
-                // Compact Sleep Timer trigger with synchronized perimeter progress ring when active
-                if (uiState.timerState.isActive) {
+                if (uiState.layers.isNotEmpty()) {
+                    IconButton(
+                        onClick = onSurpriseMix,
+                        modifier = Modifier.testTag("surprise_mix_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = stringResource(R.string.mix_surprise_me)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenBreathingGuide,
+                    modifier = Modifier.testTag("breathing_guide_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Spa,
+                        contentDescription = stringResource(R.string.breathing_title)
+                    )
+                }
+
+                // Compact Sleep / Focus Timer trigger with synchronized perimeter progress ring when active
+                if (uiState.timerState.isActive || uiState.focusState.isActive) {
                     SleepTimerPillButton(
                         timerState = uiState.timerState,
+                        focusState = uiState.focusState,
                         expressive = expressiveMotion,
                         onClick = onOpenSleepTimer
                     )
@@ -172,6 +204,16 @@ fun MixScreen(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.tone_sheet_title)) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Tune, contentDescription = null)
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onOpenToneSheet()
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.mix_save_preset)) },
                                 leadingIcon = {
@@ -225,6 +267,7 @@ fun MixScreen(
                 if (isEmpty) {
                     EmptyMixState(
                         onAddSound = onOpenAddSound,
+                        onSurpriseMix = onSurpriseMix,
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
@@ -232,37 +275,70 @@ fun MixScreen(
                     )
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Compact active preset label if one is loaded
+                        // Compact active preset / sound-shaping pills if active
+                        val hasToneShaping = uiState.masterWarmth > 0.02f || uiState.organicDrift
                         AnimatedVisibility(
-                            visible = uiState.activePresetName != null,
+                            visible = uiState.activePresetName != null || hasToneShaping,
                             enter = fadeIn(tween(if (expressive) 180 else 60)),
                             exit = fadeOut(tween(if (expressive) 140 else 50))
                         ) {
-                            uiState.activePresetName?.let { presetName ->
-                                val resolvedPresetName = localizedPresetName(
-                                    context = LocalContext.current,
-                                    presetId = uiState.activePresetId,
-                                    fallbackName = presetName
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(100.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                                    modifier = Modifier
-                                        .padding(bottom = 10.dp)
-                                        .testTag("active_preset_label")
-                                ) {
-                                    Text(
-                                        text = if (uiState.isPresetModified) {
-                                            stringResource(R.string.mix_preset_modified_format, resolvedPresetName)
-                                        } else {
-                                            resolvedPresetName
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(bottom = 10.dp)
+                            ) {
+                                uiState.activePresetName?.let { presetName ->
+                                    val resolvedPresetName = localizedPresetName(
+                                        context = LocalContext.current,
+                                        presetId = uiState.activePresetId,
+                                        fallbackName = presetName
                                     )
+                                    Surface(
+                                        shape = RoundedCornerShape(100.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                        modifier = Modifier.testTag("active_preset_label")
+                                    ) {
+                                        Text(
+                                            text = if (uiState.isPresetModified) {
+                                                stringResource(R.string.mix_preset_modified_format, resolvedPresetName)
+                                            } else {
+                                                resolvedPresetName
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                                if (hasToneShaping) {
+                                    val warmthPct = (uiState.masterWarmth * 100f).toInt()
+                                    val toneChipText = when {
+                                        warmthPct > 2 && uiState.organicDrift ->
+                                            stringResource(R.string.tone_badge_warmth_drift, warmthPct)
+                                        warmthPct > 2 ->
+                                            stringResource(R.string.tone_badge_warmth_only, warmthPct)
+                                        else ->
+                                            stringResource(R.string.tone_organic_drift)
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(100.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(100.dp))
+                                            .clickable(onClick = onOpenToneSheet)
+                                            .testTag("active_tone_badge")
+                                    ) {
+                                        Text(
+                                            text = toneChipText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -444,6 +520,7 @@ private fun MasterTransportBar(
 @Composable
 private fun EmptyMixState(
     onAddSound: () -> Unit,
+    onSurpriseMix: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -493,29 +570,47 @@ private fun EmptyMixState(
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.mix_add_sound))
         }
+        Spacer(modifier = Modifier.height(12.dp))
+        FilledTonalButton(
+            onClick = onSurpriseMix,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier.testTag("empty_surprise_mix_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.mix_surprise_me))
+        }
     }
 }
 
 @Composable
 private fun SleepTimerPillButton(
     timerState: SleepTimerState,
+    focusState: com.example.model.FocusTimerState,
     expressive: Boolean,
     onClick: () -> Unit
 ) {
-    val rawProgress = if (timerState.totalDurationMs > 0L) {
-        (1f - (timerState.remainingMs.toFloat() / timerState.totalDurationMs.toFloat())).coerceIn(0f, 1f)
+    val isFocus = focusState.isActive
+    val totalMs = if (isFocus) focusState.totalPhaseMs else timerState.totalDurationMs
+    val remainingMs = if (isFocus) focusState.remainingMs else timerState.remainingMs
+    val rawProgress = if (totalMs > 0L) {
+        (1f - (remainingMs.toFloat() / totalMs.toFloat())).coerceIn(0f, 1f)
     } else {
         0f
     }
 
     val animatedProgress = remember { Animatable(rawProgress) }
-    var lastTotalDurationMs by remember { mutableLongStateOf(timerState.totalDurationMs) }
+    var lastTotalDurationMs by remember { mutableLongStateOf(totalMs) }
 
-    LaunchedEffect(rawProgress, timerState.totalDurationMs, expressive) {
-        val durationChanged = timerState.totalDurationMs != lastTotalDurationMs
+    LaunchedEffect(rawProgress, totalMs, expressive) {
+        val durationChanged = totalMs != lastTotalDurationMs
         val jumpedBackwards = rawProgress < animatedProgress.value - 0.04f
         if (durationChanged || jumpedBackwards) {
-            lastTotalDurationMs = timerState.totalDurationMs
+            lastTotalDurationMs = totalMs
             animatedProgress.snapTo(rawProgress)
         } else {
             val delta = rawProgress - animatedProgress.value
@@ -555,7 +650,7 @@ private fun SleepTimerPillButton(
         0f
     }
 
-    val targetStrokeColor = if (timerState.isFadingOut) {
+    val targetStrokeColor = if (timerState.isFadingOut || (isFocus && focusState.phase == com.example.model.FocusPhase.BREAK)) {
         MaterialTheme.colorScheme.tertiary
     } else {
         MaterialTheme.colorScheme.primary
@@ -572,7 +667,7 @@ private fun SleepTimerPillButton(
     val snakePath = remember { Path() }
     val pathMeasure = remember { PathMeasure() }
 
-    val formattedTime = formatDurationMmSs(timerState.remainingMs)
+    val formattedTime = formatDurationMmSs(remainingMs)
     val accessibilityText = stringResource(R.string.timer_active_accessibility, formattedTime)
 
     Box(
@@ -737,7 +832,11 @@ private fun SleepTimerPillButton(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Bedtime,
+                        imageVector = when {
+                            isFocus && focusState.phase == com.example.model.FocusPhase.BREAK -> Icons.Rounded.Coffee
+                            isFocus -> Icons.Rounded.Timer
+                            else -> Icons.Rounded.Bedtime
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )

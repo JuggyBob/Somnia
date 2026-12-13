@@ -5,15 +5,18 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AccentOption
 import com.example.model.AppFont
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.SoundLayer
+import com.example.model.SoundType
 import com.example.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -51,6 +54,15 @@ class SettingsRepository(private val context: Context) {
         val RESUME_AFTER_INTERRUPTION = booleanPreferencesKey("resume_after_interruption")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val ACTIVE_MIX_SNAPSHOT = stringPreferencesKey("active_mix_snapshot")
+        val MASTER_WARMTH = floatPreferencesKey("master_warmth")
+        val ORGANIC_DRIFT = booleanPreferencesKey("organic_drift")
+        val PINNED_BUILTIN_PRESETS = stringSetPreferencesKey("pinned_builtin_presets")
+        val BEDTIME_REMINDER_ENABLED = booleanPreferencesKey("bedtime_reminder_enabled")
+        val BEDTIME_HOUR = intPreferencesKey("bedtime_hour")
+        val BEDTIME_MINUTE = intPreferencesKey("bedtime_minute")
+        val BEDTIME_FADE_IN_SECONDS = intPreferencesKey("bedtime_fade_in_seconds")
+        val BEDTIME_PRESET_ID = stringPreferencesKey("bedtime_preset_id")
+        val FAVORITE_SOUND_TYPES = stringSetPreferencesKey("favorite_sound_types")
     }
 
     val settingsFlow: Flow<AppSettings> = context.somniaDataStore.data.map { prefs ->
@@ -82,7 +94,19 @@ class SettingsRepository(private val context: Context) {
             fadeDurationSeconds = prefs[Keys.FADE_DURATION_SECONDS] ?: 3,
             pauseOnHeadphonesDisconnected = prefs[Keys.PAUSE_ON_HEADPHONE_DISCONNECT] ?: true,
             resumeAfterInterruption = prefs[Keys.RESUME_AFTER_INTERRUPTION] ?: true,
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            masterWarmth = (prefs[Keys.MASTER_WARMTH] ?: 0f).coerceIn(0f, 1f),
+            organicDrift = prefs[Keys.ORGANIC_DRIFT] ?: false,
+            pinnedBuiltInPresetIds = prefs[Keys.PINNED_BUILTIN_PRESETS] ?: emptySet(),
+            bedtimeReminderEnabled = prefs[Keys.BEDTIME_REMINDER_ENABLED] ?: false,
+            bedtimeHour = (prefs[Keys.BEDTIME_HOUR] ?: 22).coerceIn(0, 23),
+            bedtimeMinute = (prefs[Keys.BEDTIME_MINUTE] ?: 30).coerceIn(0, 59),
+            bedtimeFadeInSeconds = (prefs[Keys.BEDTIME_FADE_IN_SECONDS] ?: 30).coerceIn(5, 120),
+            bedtimePresetId = prefs[Keys.BEDTIME_PRESET_ID]?.takeIf { it.isNotBlank() },
+            favoriteSoundTypes = prefs[Keys.FAVORITE_SOUND_TYPES]
+                ?.mapNotNull { raw -> SoundType.entries.firstOrNull { it.name == raw } }
+                ?.toSet()
+                ?: emptySet()
         )
     }
 
@@ -141,6 +165,59 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         context.somniaDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setMasterWarmth(warmth: Float) {
+        context.somniaDataStore.edit { it[Keys.MASTER_WARMTH] = warmth.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setOrganicDrift(enabled: Boolean) {
+        context.somniaDataStore.edit { it[Keys.ORGANIC_DRIFT] = enabled }
+    }
+
+    suspend fun toggleBuiltInPresetPinned(presetId: String) {
+        context.somniaDataStore.edit { prefs ->
+            val current = prefs[Keys.PINNED_BUILTIN_PRESETS]?.toMutableSet() ?: mutableSetOf()
+            if (!current.add(presetId)) {
+                current.remove(presetId)
+            }
+            prefs[Keys.PINNED_BUILTIN_PRESETS] = current
+        }
+    }
+
+    suspend fun setBedtimeReminderEnabled(enabled: Boolean) {
+        context.somniaDataStore.edit { it[Keys.BEDTIME_REMINDER_ENABLED] = enabled }
+    }
+
+    suspend fun setBedtimeTime(hour: Int, minute: Int) {
+        context.somniaDataStore.edit {
+            it[Keys.BEDTIME_HOUR] = hour.coerceIn(0, 23)
+            it[Keys.BEDTIME_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setBedtimeFadeInSeconds(seconds: Int) {
+        context.somniaDataStore.edit { it[Keys.BEDTIME_FADE_IN_SECONDS] = seconds.coerceIn(5, 120) }
+    }
+
+    suspend fun setBedtimePresetId(presetId: String?) {
+        context.somniaDataStore.edit {
+            if (presetId.isNullOrBlank()) {
+                it.remove(Keys.BEDTIME_PRESET_ID)
+            } else {
+                it[Keys.BEDTIME_PRESET_ID] = presetId
+            }
+        }
+    }
+
+    suspend fun toggleFavoriteSound(type: SoundType) {
+        context.somniaDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_SOUND_TYPES]?.toMutableSet() ?: mutableSetOf()
+            if (!current.add(type.name)) {
+                current.remove(type.name)
+            }
+            prefs[Keys.FAVORITE_SOUND_TYPES] = current
+        }
     }
 
     suspend fun saveMixSnapshot(snapshot: PersistedMixSnapshot) {

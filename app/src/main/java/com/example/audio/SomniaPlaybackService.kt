@@ -95,6 +95,10 @@ class SomniaPlaybackService : Service() {
         const val ACTION_PAUSE = "com.example.action.PAUSE"
         const val ACTION_PLAY_PAUSE = "com.example.action.PLAY_PAUSE"
         const val ACTION_STOP = "com.example.action.STOP"
+        const val ACTION_GENTLE_FADE_IN = "com.example.action.GENTLE_FADE_IN"
+        const val ACTION_LOAD_PRESET = "com.example.action.LOAD_PRESET"
+        const val EXTRA_FADE_IN_SECONDS = "extra_fade_in_seconds"
+        const val EXTRA_PRESET_ID = "extra_preset_id"
 
         @Volatile
         var isRunning: Boolean = false
@@ -177,8 +181,9 @@ class SomniaPlaybackService : Service() {
             combine(
                 engineStateFlow,
                 audioEngine.timerState,
+                audioEngine.focusState,
                 settingsRepository.settingsFlow.map { it.appLanguage }.distinctUntilChanged()
-            ) { engineState, timer, appLanguage ->
+            ) { engineState, timer, focus, appLanguage ->
                 currentLanguage = appLanguage
                 val localized = localizedServiceContext(appLanguage)
                 val title = PlaybackLabelFormatter.buildLocalizedPlaybackTitle(
@@ -189,16 +194,19 @@ class SomniaPlaybackService : Service() {
                     layers = engineState.layers,
                     fallbackAppName = localized.getString(R.string.app_name)
                 )
-                val remainingSec = if (timer.isActive && timer.remainingMs > 0L) {
-                    ((timer.remainingMs + 999L) / 1000L).toInt()
-                } else {
-                    0
+                val remainingSec = when {
+                    focus.isActive && focus.remainingMs > 0L ->
+                        ((focus.remainingMs + 999L) / 1000L).toInt()
+                    timer.isActive && timer.remainingMs > 0L ->
+                        ((timer.remainingMs + 999L) / 1000L).toInt()
+                    else -> 0
                 }
                 ServiceSnapshot(
                     isPlaying = engineState.isPlaying,
                     layerCount = engineState.layers.size,
                     playbackTitle = title,
-                    timerActive = timer.isActive,
+                    timerActive = timer.isActive || focus.isActive,
+                    focusActive = focus.isActive,
                     timerRemainingSec = remainingSec,
                     appLanguage = appLanguage
                 )
@@ -209,11 +217,11 @@ class SomniaPlaybackService : Service() {
                     val localized = localizedServiceContext(snap.appLanguage)
                     ensureNotificationChannel(localized)
                     updateMediaSession(snap, localized)
-                    if (snap.layerCount == 0 && !snap.isPlaying) {
+                    if (snap.layerCount == 0 && !snap.isPlaying && !snap.focusActive) {
                         removeForegroundAndStop()
                     } else {
                         val notification = buildNotification(snap, localized)
-                        if (snap.isPlaying) {
+                        if (snap.isPlaying || snap.focusActive) {
                             promoteToForeground(notification)
                         } else if (isInForeground) {
                             releasePlaybackWakeLock()
@@ -233,14 +241,42 @@ class SomniaPlaybackService : Service() {
         when (intent?.action) {
             ACTION_PLAY -> {
                 isStopping = false
-                audioEngine.play()
-                val snap = currentSnapshot(localized)
-                val notification = buildNotification(snap, localized)
-                promoteToForeground(notification)
-                if (!snap.isPlaying) {
-                    detachFromForeground()
-                    if (snap.layerCount == 0) {
-                        removeForegroundAndStop()
+                val initialSnap = currentSnapshot(localized)
+                promoteToForeground(buildNotification(initialSnap.copy(isPlaying = true), localized))
+                serviceScope.launch {
+                    audioEngine.awaitInitialRestore()
+                    if (!isStopping) {
+                        audioEngine.play()
+                    }
+                    syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
+                }
+            }
+            ACTION_GENTLE_FADE_IN -> {
+                isStopping = false
+                val fadeSec = intent.getIntExtra(EXTRA_FADE_IN_SECONDS, 30)
+                val presetId = intent.getStringExtra(EXTRA_PRESET_ID)
+                val initialSnap = currentSnapshot(localized)
+                promoteToForeground(buildNotification(initialSnap.copy(isPlaying = true), localized))
+                serviceScope.launch {
+                    audioEngine.startGentleFadeInSuspended(fadeInSeconds = fadeSec, presetId = presetId)
+                    syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
+                }
+            }
+            ACTION_LOAD_PRESET -> {
+                val presetId = intent.getStringExtra(EXTRA_PRESET_ID)
+                if (!presetId.isNullOrBlank()) {
+                    isStopping = false
+                    val initialSnap = currentSnapshot(localized)
+                    promoteToForeground(buildNotification(initialSnap.copy(isPlaying = true), localized))
+                    serviceScope.launch {
+                        audioEngine.awaitInitialRestore()
+                        val preset = (application as SomniaApplication).presetRepository.findPresetById(presetId)
+                        if (preset != null) {
+                            audioEngine.loadPreset(preset, autoPlay = true)
+                        } else {
+                            audioEngine.play()
+                        }
+                        syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
                     }
                 }
             }
@@ -249,14 +285,18 @@ class SomniaPlaybackService : Service() {
             }
             ACTION_PLAY_PAUSE -> {
                 val wasPlaying = audioEngine.isPlaying.value
-                if (!wasPlaying) isStopping = false
-                audioEngine.togglePlayPause()
-                if (!wasPlaying) {
-                    val snap = currentSnapshot(localized)
-                    val notification = buildNotification(snap, localized)
-                    promoteToForeground(notification)
-                    if (!snap.isPlaying) {
-                        detachFromForeground()
+                if (wasPlaying) {
+                    audioEngine.pause()
+                } else {
+                    isStopping = false
+                    val initialSnap = currentSnapshot(localized)
+                    promoteToForeground(buildNotification(initialSnap.copy(isPlaying = true), localized))
+                    serviceScope.launch {
+                        audioEngine.awaitInitialRestore()
+                        if (!isStopping) {
+                            audioEngine.play()
+                        }
+                        syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
                     }
                 }
             }
@@ -268,15 +308,7 @@ class SomniaPlaybackService : Service() {
             }
             ACTION_SYNC, null -> {
                 isStopping = false
-                val snap = currentSnapshot(localized)
-                updateMediaSession(snap, localized)
-                if (snap.isPlaying && snap.layerCount > 0) {
-                    promoteToForeground(buildNotification(snap, localized))
-                } else if (snap.layerCount > 0 && !isInForeground) {
-                    notificationManager.notify(NOTIFICATION_ID, buildNotification(snap, localized))
-                } else if (snap.layerCount == 0 && !snap.isPlaying) {
-                    removeForegroundAndStop()
-                }
+                syncForegroundWithCurrentState(localized)
             }
         }
         return START_NOT_STICKY
@@ -289,6 +321,7 @@ class SomniaPlaybackService : Service() {
         releasePlaybackWakeLock()
         observerJob?.cancel()
         serviceScope.cancel()
+        runCatching { notificationManager.cancel(NOTIFICATION_ID) }
         mediaSession.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY)
@@ -300,12 +333,28 @@ class SomniaPlaybackService : Service() {
         super.onDestroy()
     }
 
+    private fun syncForegroundWithCurrentState(localized: Context) {
+        if (isStopping) return
+        val snap = currentSnapshot(localized)
+        updateMediaSession(snap, localized)
+        if (snap.layerCount == 0 && !snap.isPlaying && !snap.focusActive) {
+            removeForegroundAndStop()
+        } else if (snap.isPlaying || snap.focusActive) {
+            promoteToForeground(buildNotification(snap, localized))
+        } else {
+            releasePlaybackWakeLock()
+            detachFromForeground()
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(snap, localized))
+        }
+    }
+
     private fun localizedServiceContext(language: AppLanguage): Context =
         AppLocaleManager.localizedContext(this, language)
 
     private fun currentSnapshot(localized: Context): ServiceSnapshot {
         val layers = audioEngine.layers.value
         val timer = audioEngine.timerState.value
+        val focus = audioEngine.focusState.value
         val title = PlaybackLabelFormatter.buildLocalizedPlaybackTitle(
             context = localized,
             presetId = audioEngine.activePresetId.value,
@@ -314,16 +363,17 @@ class SomniaPlaybackService : Service() {
             layers = layers,
             fallbackAppName = localized.getString(R.string.app_name)
         )
-        val remainingSec = if (timer.isActive && timer.remainingMs > 0L) {
-            ((timer.remainingMs + 999L) / 1000L).toInt()
-        } else {
-            0
+        val remainingSec = when {
+            focus.isActive && focus.remainingMs > 0L -> ((focus.remainingMs + 999L) / 1000L).toInt()
+            timer.isActive && timer.remainingMs > 0L -> ((timer.remainingMs + 999L) / 1000L).toInt()
+            else -> 0
         }
         return ServiceSnapshot(
             isPlaying = audioEngine.isPlaying.value,
             layerCount = layers.size,
             playbackTitle = title,
-            timerActive = timer.isActive,
+            timerActive = timer.isActive || focus.isActive,
+            focusActive = focus.isActive,
             timerRemainingSec = remainingSec,
             appLanguage = currentLanguage
         )
@@ -492,7 +542,7 @@ class SomniaPlaybackService : Service() {
             .setSubText(localized.getString(R.string.app_name))
             .setContentIntent(openAppIntent)
             .setDeleteIntent(stopIntent)
-            .setOngoing(snap.isPlaying)
+            .setOngoing(snap.isPlaying || snap.focusActive)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(
@@ -570,6 +620,7 @@ class SomniaPlaybackService : Service() {
         val layerCount: Int,
         val playbackTitle: String,
         val timerActive: Boolean,
+        val focusActive: Boolean,
         val timerRemainingSec: Int,
         val appLanguage: AppLanguage
     )

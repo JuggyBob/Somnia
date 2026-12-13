@@ -18,12 +18,12 @@ Thanks for your interest in contributing to Somnia! Somnia aims to stay calm, of
 
 ## Code & Design Expectations
 
-- **Offline-first:** Do not introduce user accounts, telemetry/analytics, or mandatory network calls.
-- **Accessibility & responsiveness:** Keep touch targets at least `48.dp`, include meaningful `contentDescription` values on icons/buttons, use `.sp` for text, test layouts at narrow widths and large system font scales, and respect `LocalExpressiveAnimations` (including Android's `ANIMATOR_DURATION_SCALE`).
+- **Offline-first core:** Keep all audio synthesis, presets, timers, and settings fully functional offline. Do not introduce user accounts, telemetry/analytics, or mandatory network dependencies (only the optional GitHub Releases update check in **Settings → About** uses the network).
+- **Accessibility & responsiveness:** Keep touch targets at least `48.dp`, include meaningful `contentDescription` values on icons/buttons, use `.sp` for text, ensure dialogs and sheets scroll gracefully at narrow widths and large system font scales, and respect `LocalExpressiveAnimations` (including Android's `ANIMATOR_DURATION_SCALE`).
 - **Localization:** Add every user-facing string across all 10 supported locale `strings.xml` files (`values`, `values-de`, `values-it`, `values-fr`, `values-es`, `values-pt-rBR`, `values-b+zh+Hans`, `values-ja`, `values-hi`, `values-ru`) with matching positional format arguments. Keep `"Somnia"`, `"AMOLED"`, and font family proper names untranslated.
 - **Typography & assets:** Bundle fonts locally in `app/src/main/res/font/` and document their license in `THIRD_PARTY_LICENSES.md`. Test legibility across all 15 selectable fonts and all 10 languages.
-- **Focused UI & data separation:** Keep the `Mix` screen uncluttered, place secondary controls inside dedicated subscreens or modal sheets, and keep binaural-only presets (`BinauralPreset`) separate from full-mix presets (`MixPreset`).
-- **Tests:** Add or update unit tests in `app/src/test/java/com/example/` when changing DSP synthesis, sleep timer behavior, preset storage/paging, localization, settings models, or repository helpers.
+- **Focused UI & data separation:** Keep the `Mix` screen uncluttered, place secondary controls inside dedicated subscreens or modal sheets, preserve Room schema migrations cleanly (`SomniaDatabase` is at version `3`), and keep binaural-only presets (`BinauralPreset`) separate from full-mix presets (`MixPreset`).
+- **Tests:** Add or update unit tests in `app/src/test/java/com/example/` when changing DSP synthesis, timers, local mixing, preset storage/paging/backup, update version comparison, localization, settings models, or repository helpers.
 
 ## Pull Request Process
 

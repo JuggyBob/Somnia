@@ -95,15 +95,16 @@ class LocalAudioBrowserRepository(private val context: Context) {
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
                 val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                val fallbackTrackName by lazy {
+                    AppLocaleManager.localizedContext(
+                        context,
+                        AppLocaleManager.getPersistedLanguage(context)
+                    ).getString(R.string.local_audio_default_track_name)
+                }
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
-                    val localized = AppLocaleManager.localizedContext(
-                        context,
-                        AppLocaleManager.getPersistedLanguage(context)
-                    )
-                    val displayName = cursor.getString(nameCol)
-                        ?: localized.getString(R.string.local_audio_default_track_name)
+                    val displayName = cursor.getString(nameCol) ?: fallbackTrackName
                     val durationMs = cursor.getLong(durCol).takeIf { it > 0L }
                     val dateAdded = cursor.getLong(dateCol).takeIf { it > 0L }
                     val contentUri = ContentUris.withAppendedId(

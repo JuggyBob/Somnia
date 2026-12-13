@@ -3,12 +3,14 @@ package com.example.data
 import com.example.model.AmbientParameters
 import com.example.model.BinauralSettings
 import com.example.model.MixPreset
+import com.example.model.PresetTag
 import com.example.model.SoundLayer
 import com.example.model.SoundType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -21,6 +23,7 @@ object BuiltInPresets {
             name = "Midnight Rain",
             description = "Steady rainfall layered over deep brown noise",
             isBuiltIn = true,
+            tag = PresetTag.SLEEP,
             layers = listOf(
                 SoundLayer(
                     id = "builtin_mr_rain",
@@ -42,6 +45,7 @@ object BuiltInPresets {
             name = "Ocean Dusk",
             description = "Slow shoreline waves with soft pink noise",
             isBuiltIn = true,
+            tag = PresetTag.SLEEP,
             layers = listOf(
                 SoundLayer(
                     id = "builtin_od_ocean",
@@ -63,6 +67,7 @@ object BuiltInPresets {
             name = "Warm Hearth",
             description = "Gentle hearth fire paired with distant wind",
             isBuiltIn = true,
+            tag = PresetTag.RELAX,
             layers = listOf(
                 SoundLayer(
                     id = "builtin_wh_fire",
@@ -84,6 +89,7 @@ object BuiltInPresets {
             name = "Calm Binaural Drift",
             description = "Soft pink noise and 5.5 Hz theta binaural tone",
             isBuiltIn = true,
+            tag = PresetTag.SLEEP,
             layers = listOf(
                 SoundLayer(
                     id = "builtin_cd_pink",
@@ -105,6 +111,7 @@ object BuiltInPresets {
             name = "Quiet Focus",
             description = "Brown noise with subtle 14 Hz binaural tone",
             isBuiltIn = true,
+            tag = PresetTag.STUDY,
             layers = listOf(
                 SoundLayer(
                     id = "builtin_qf_brown",
@@ -140,21 +147,31 @@ class PresetRepository(private val presetDao: PresetDao) {
         entities.map { entity ->
             val layers = runCatching { json.decodeFromString<List<SoundLayer>>(entity.layersJson) }
                 .getOrDefault(emptyList())
+            val tag = PresetTag.entries.firstOrNull { it.name == entity.tag } ?: PresetTag.GENERAL
             MixPreset(
                 id = entity.id,
                 name = entity.name,
                 description = entity.description,
                 isBuiltIn = false,
                 layers = layers,
-                createdAt = entity.createdAt
+                createdAt = entity.createdAt,
+                tag = tag,
+                isPinned = entity.isPinned
             )
         }
+    }
+
+    suspend fun findPresetById(id: String): MixPreset? {
+        builtInPresets.firstOrNull { it.id == id }?.let { return it }
+        return userPresetsFlow.first().firstOrNull { it.id == id }
     }
 
     suspend fun savePreset(
         name: String,
         layers: List<SoundLayer>,
-        fallbackName: String = "Custom Mix"
+        fallbackName: String = "Custom Mix",
+        tag: PresetTag = PresetTag.GENERAL,
+        isPinned: Boolean = false
     ): MixPreset {
         val cleanName = name.trim().ifEmpty { fallbackName }
         val id = "user_${UUID.randomUUID()}"
@@ -169,7 +186,9 @@ class PresetRepository(private val presetDao: PresetDao) {
             name = cleanName,
             description = summary,
             layersJson = json.encodeToString(cleanLayers),
-            createdAt = System.currentTimeMillis()
+            createdAt = System.currentTimeMillis(),
+            tag = tag.name,
+            isPinned = isPinned
         )
         presetDao.upsert(entity)
         return MixPreset(
@@ -178,7 +197,9 @@ class PresetRepository(private val presetDao: PresetDao) {
             description = summary,
             isBuiltIn = false,
             layers = cleanLayers,
-            createdAt = entity.createdAt
+            createdAt = entity.createdAt,
+            tag = tag,
+            isPinned = isPinned
         )
     }
 
@@ -187,6 +208,14 @@ class PresetRepository(private val presetDao: PresetDao) {
         if (trimmed.isNotEmpty()) {
             presetDao.rename(id, trimmed)
         }
+    }
+
+    suspend fun updatePresetTag(id: String, tag: PresetTag) {
+        presetDao.updateTag(id, tag.name)
+    }
+
+    suspend fun setUserPresetPinned(id: String, isPinned: Boolean) {
+        presetDao.updatePinned(id, isPinned)
     }
 
     suspend fun deletePreset(id: String) {

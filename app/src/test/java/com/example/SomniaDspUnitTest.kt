@@ -5,11 +5,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
 import com.example.audio.AmbientSynthesizer
 import com.example.audio.AudioFocusTracker
+import com.example.audio.BedtimeScheduler
+import com.example.audio.FocusTimerController
 import com.example.audio.PlaybackLabelFormatter
 import com.example.audio.SleepTimerController
+import com.example.audio.SurpriseMixGenerator
+import com.example.audio.computeEffectiveLocalVolume
 import com.example.data.AppUpdateRepository
 import com.example.data.AppVersionComparator
 import com.example.data.BuiltInPresets
+import com.example.data.PresetShareCodec
 import com.example.data.UpdateCheckResult
 import com.example.model.AmbientParameters
 import com.example.model.AppFont
@@ -18,7 +23,11 @@ import com.example.model.AppSettings
 import com.example.model.BinauralPreset
 import com.example.model.BinauralSettings
 import com.example.model.BuiltInBinauralPresets
+import com.example.model.FocusConfig
+import com.example.model.FocusPhase
 import com.example.model.LocalAudioTrack
+import com.example.model.MixPreset
+import com.example.model.PresetTag
 import com.example.model.SoundCategory
 import com.example.model.SoundLayer
 import com.example.model.SoundType
@@ -37,6 +46,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.random.Random
 
 class SomniaDspUnitTest {
 
@@ -131,11 +141,59 @@ class SomniaDspUnitTest {
     }
 
     @Test
-    fun `sound categories contain expected color noises and nature sounds`() {
+    fun `sound categories contain expected sound counts across all categories`() {
         val noises = SoundType.entries.filter { it.category == SoundCategory.NOISE }
         val natures = SoundType.entries.filter { it.category == SoundCategory.NATURE }
+        val cozyTravel = SoundType.entries.filter { it.category == SoundCategory.COZY_AND_TRAVEL }
+        val meditative = SoundType.entries.filter { it.category == SoundCategory.MEDITATIVE }
+        val tones = SoundType.entries.filter { it.category == SoundCategory.TONE }
+        val locals = SoundType.entries.filter { it.category == SoundCategory.LOCAL }
+
         assertEquals(7, noises.size)
-        assertEquals(10, natures.size)
+        assertEquals(14, natures.size)
+        assertEquals(10, cozyTravel.size)
+        assertEquals(3, meditative.size)
+        assertEquals(1, tones.size)
+        assertEquals(1, locals.size)
+        assertEquals(36, SoundType.entries.size)
+    }
+
+    @Test
+    fun `pellet stove and periodic event soundscapes stay bounded and audible across extended windows`() {
+        val periodicTypes = listOf(
+            SoundType.PELLET_STOVE,
+            SoundType.HEARTBEAT,
+            SoundType.CLOCK_TICK,
+            SoundType.SINGING_BOWL,
+            SoundType.WIND_CHIMES,
+            SoundType.POND_FROGS
+        )
+        val chunkFrames = 4410 // 100ms at 44.1kHz
+        val buffer = ShortArray(chunkFrames * 2)
+
+        for (type in periodicTypes) {
+            val synth = AmbientSynthesizer()
+            val layers = listOf(
+                SoundLayer(
+                    id = "extended_${type.name}",
+                    type = type,
+                    volume = 0.85f
+                )
+            )
+            var sumAbs = 0L
+            var maxAbs = 0
+            // Render 10 seconds to exercise auger/pellet/strike/croak cycles
+            repeat(100) {
+                synth.renderFrames(buffer, chunkFrames, layers, targetMasterGain = 1f, fadeCoeff = 0.05f)
+                for (sample in buffer) {
+                    val a = abs(sample.toInt())
+                    if (a > maxAbs) maxAbs = a
+                    sumAbs += a
+                }
+            }
+            assertTrue("Expected non-zero extended output for $type", sumAbs > 0L)
+            assertTrue("Expected bounded output for $type", maxAbs in 100..32767)
+        }
     }
 
     @Test
@@ -562,5 +620,198 @@ class SomniaDspUnitTest {
             "https://juggybob.github.io",
             (links[1].item as LinkAnnotation.Url).url
         )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `focus timer controller steps through focus and break phases before completing`() = runTest {
+        val transitions = mutableListOf<FocusPhase>()
+        var finishes = 0
+        val controller = FocusTimerController(
+            scope = backgroundScope,
+            onPhaseTransition = { phase, _ -> transitions.add(phase) },
+            onSessionFinished = { finishes++ },
+            nowMs = { testScheduler.currentTime }
+        )
+
+        controller.start(
+            FocusConfig(
+                focusMinutes = 1,
+                breakMinutes = 1,
+                totalCycles = 2
+            )
+        )
+        assertTrue(controller.state.value.isActive)
+        assertEquals(FocusPhase.FOCUS, controller.state.value.phase)
+        assertEquals(1, controller.state.value.currentCycle)
+
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(listOf(FocusPhase.BREAK), transitions)
+        assertEquals(FocusPhase.BREAK, controller.state.value.phase)
+        assertEquals(1, controller.state.value.currentCycle)
+
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(listOf(FocusPhase.BREAK, FocusPhase.FOCUS), transitions)
+        assertEquals(FocusPhase.FOCUS, controller.state.value.phase)
+        assertEquals(2, controller.state.value.currentCycle)
+
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(1, finishes)
+        assertFalse(controller.state.value.isActive)
+    }
+
+    @Test
+    fun `master warmth low-pass, organic drift, and standalone chime render cleanly`() {
+        val layer = listOf(
+            SoundLayer(
+                id = "rain_warm",
+                type = SoundType.WHITE_NOISE,
+                volume = 0.8f
+            )
+        )
+        val synthBright = AmbientSynthesizer()
+        val synthWarm = AmbientSynthesizer()
+        val brightBuf = ShortArray(4096 * 2)
+        val warmBuf = ShortArray(4096 * 2)
+
+        repeat(4) {
+            synthBright.renderFrames(brightBuf, 4096, layer, targetMasterGain = 1f, fadeCoeff = 0.2f, masterWarmth = 0f, organicDrift = true)
+            synthWarm.renderFrames(warmBuf, 4096, layer, targetMasterGain = 1f, fadeCoeff = 0.2f, masterWarmth = 0.9f, organicDrift = true)
+        }
+
+        // Measure high-frequency adjacent sample differences — warmth should reduce crisp HF energy
+        var brightDiff = 0L
+        var warmDiff = 0L
+        for (i in 1 until 4096) {
+            brightDiff += abs(brightBuf[i * 2].toInt() - brightBuf[(i - 1) * 2].toInt())
+            warmDiff += abs(warmBuf[i * 2].toInt() - warmBuf[(i - 1) * 2].toInt())
+        }
+        assertTrue("Expected warmth filter to soften high frequencies ($warmDiff vs $brightDiff)", warmDiff < brightDiff)
+
+        val chimePcm = AmbientSynthesizer.renderStandaloneChimePcm(pitchHz = 528.0)
+        assertTrue(chimePcm.isNotEmpty())
+        val chimeSum = chimePcm.sumOf { abs(it.toInt()).toLong() }
+        assertTrue("Expected audible chime PCM", chimeSum > 0L)
+    }
+
+    @Test
+    fun `preset share codec round-trips mix and binaural presets while rejecting invalid input`() {
+        val mix = MixPreset(
+            id = "u1",
+            name = "Late Study",
+            description = "Rain + Brown Noise",
+            isBuiltIn = false,
+            layers = listOf(
+                SoundLayer(id = "l1", type = SoundType.RAIN, volume = 0.7f),
+                SoundLayer(id = "l2", type = SoundType.BROWN_NOISE, volume = 0.45f)
+            ),
+            tag = PresetTag.STUDY,
+            isPinned = true
+        )
+        val binaural = BinauralPreset(
+            id = "b1",
+            name = "Evening Theta",
+            settings = BinauralSettings(leftHz = 180f, rightHz = 186f),
+            isBuiltIn = false
+        )
+
+        val json = PresetShareCodec.encodeBackup(listOf(mix), listOf(binaural))
+        val decoded = PresetShareCodec.decodeBackup(json).getOrThrow()
+
+        assertEquals(1, decoded.mixPresets.size)
+        assertEquals("Late Study", decoded.mixPresets.first().name)
+        assertEquals(PresetTag.STUDY, PresetShareCodec.resolveTag(decoded.mixPresets.first().tag))
+        assertTrue(decoded.mixPresets.first().isPinned)
+        assertEquals(2, PresetShareCodec.toSoundLayers(decoded.mixPresets.first()).size)
+
+        assertEquals(1, decoded.binauralPresets.size)
+        assertEquals("Evening Theta", decoded.binauralPresets.first().name)
+        assertEquals(186f, decoded.binauralPresets.first().rightHz, 0.01f)
+
+        assertTrue(PresetShareCodec.decodeBackup("{}").isFailure)
+        assertTrue(PresetShareCodec.decodeBackup("not json").isFailure)
+    }
+
+    @Test
+    fun `bedtime scheduler chooses future time today or wraps cleanly to tomorrow`() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 10, 21, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nowMs = cal.timeInMillis
+
+        val laterToday = BedtimeScheduler.nextTriggerEpochMs(hour = 22, minute = 30, nowEpochMs = nowMs)
+        assertEquals(nowMs + 90 * 60_000L, laterToday)
+
+        val wrappedTomorrow = BedtimeScheduler.nextTriggerEpochMs(hour = 20, minute = 0, nowEpochMs = nowMs)
+        assertEquals(nowMs + 23 * 60 * 60_000L, wrappedTomorrow)
+    }
+
+    @Test
+    fun `effective local audio volume reaches full target gain without attenuation cap`() {
+        assertEquals(0.85f, computeEffectiveLocalVolume(0.85f, 1f, isPlaying = true, isMuted = false), 0.001f)
+        assertEquals(1.0f, computeEffectiveLocalVolume(1f, 1f, isPlaying = true, isMuted = false), 0.001f)
+        assertEquals(0.40f, computeEffectiveLocalVolume(0.80f, 0.50f, isPlaying = true, isMuted = false), 0.001f)
+        assertEquals(0f, computeEffectiveLocalVolume(0.85f, 1f, isPlaying = false, isMuted = false), 0.001f)
+        assertEquals(0f, computeEffectiveLocalVolume(0.85f, 1f, isPlaying = true, isMuted = true), 0.001f)
+        assertEquals(1f, computeEffectiveLocalVolume(1.5f, 1.2f, isPlaying = true, isMuted = false), 0.001f)
+    }
+
+    @Test
+    fun `surprise mix generator creates balanced non-clashing mixes and avoids immediate repeats`() {
+        val rainGroup = setOf(
+            SoundType.RAIN, SoundType.LIGHT_RAIN, SoundType.RAIN_ON_ROOF,
+            SoundType.HEAVY_DOWNPOUR, SoundType.CAR_IN_RAIN
+        )
+        val noiseGroup = setOf(
+            SoundType.WHITE_NOISE, SoundType.PINK_NOISE, SoundType.BROWN_NOISE,
+            SoundType.BLUE_NOISE, SoundType.VIOLET_NOISE, SoundType.GRAY_NOISE,
+            SoundType.GREEN_NOISE
+        )
+        val waterGroup = setOf(SoundType.FLOWING_STREAM, SoundType.WATERFALL, SoundType.OCEAN_WAVES)
+        val windGroup = setOf(SoundType.WIND, SoundType.BLIZZARD_WIND)
+        val hearthGroup = setOf(SoundType.FIRE, SoundType.PELLET_STOVE)
+        val cabinGroup = setOf(
+            SoundType.FAN_HUM, SoundType.WASHING_MACHINE, SoundType.TRAIN_CABIN,
+            SoundType.AIRPLANE_CABIN, SoundType.SPACESHIP_HUM
+        )
+        val collisionGroups = listOf(rainGroup, noiseGroup, waterGroup, windGroup, hearthGroup, cabinGroup)
+
+        val random = Random(42)
+        var previousTypes = emptySet<SoundType>()
+        repeat(40) {
+            val layers = SurpriseMixGenerator.generate(avoidSameTypes = previousTypes, random = random)
+            assertTrue("Expected 2 or 3 layers, got ${layers.size}", layers.size in 2..3)
+            val types = layers.map { it.type }
+            assertEquals("Expected unique sound types", types.size, types.toSet().size)
+            assertFalse("Expected mix not to repeat exact previous types $previousTypes", types.toSet() == previousTypes)
+
+            for (group in collisionGroups) {
+                assertTrue(
+                    "Expected at most 1 layer from colliding group $group in $types",
+                    types.count { it in group } <= 1
+                )
+            }
+
+            layers.forEach { layer ->
+                assertTrue("Volume ${layer.volume} out of bounds", layer.volume in 0.25f..0.70f)
+                assertTrue("Ambient primary ${layer.ambient.primary} out of bounds", layer.ambient.primary in 0.25f..0.80f)
+                assertTrue("Ambient secondary ${layer.ambient.secondary} out of bounds", layer.ambient.secondary in 0.25f..0.80f)
+                if (layer.type == SoundType.BINAURAL_BEATS) {
+                    assertTrue(
+                        "Expected built-in binaural preset frequencies",
+                        BuiltInBinauralPresets.any {
+                            it.settings.leftHz == layer.binaural.leftHz &&
+                                it.settings.rightHz == layer.binaural.rightHz
+                        }
+                    )
+                }
+            }
+
+            previousTypes = types.toSet()
+        }
     }
 }

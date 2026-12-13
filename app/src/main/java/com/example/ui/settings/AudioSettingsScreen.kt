@@ -23,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -42,8 +43,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AppSettings
+import com.example.ui.components.LabeledSliderControl
 import com.example.ui.components.SettingsActionRow
 import com.example.ui.components.SettingsToggleRow
+import kotlin.math.roundToInt
 
 private val FadeDurationOptions = listOf(2, 3, 5, 10)
 
@@ -54,6 +57,8 @@ fun AudioSettingsScreen(
     onBack: () -> Unit,
     onFadeDurationChange: (Int) -> Unit,
     onResumeAfterInterruptionChange: (Boolean) -> Unit,
+    onMasterWarmthChange: (Float) -> Unit,
+    onOrganicDriftChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showFadeDialog by remember { mutableStateOf(false) }
@@ -112,6 +117,48 @@ fun AudioSettingsScreen(
                         checked = settings.resumeAfterInterruption,
                         onCheckedChange = onResumeAfterInterruptionChange,
                         testTag = "switch_resume_interruption"
+                    )
+                }
+
+                item(key = "master_warmth") {
+                    val warmthPct = (settings.masterWarmth.coerceIn(0f, 1f) * 100f).roundToInt()
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            LabeledSliderControl(
+                                label = stringResource(R.string.tone_master_warmth),
+                                valueText = if (warmthPct <= 1) {
+                                    stringResource(R.string.ambient_off)
+                                } else {
+                                    stringResource(R.string.mix_volume_label, warmthPct)
+                                },
+                                value = settings.masterWarmth,
+                                valueRange = 0f..1f,
+                                onValueChange = onMasterWarmthChange,
+                                testTag = "settings_master_warmth_slider"
+                            )
+                            Text(
+                                text = stringResource(R.string.tone_master_warmth_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                item(key = "organic_drift") {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.tone_organic_drift),
+                        subtitle = stringResource(R.string.tone_organic_drift_desc),
+                        checked = settings.organicDrift,
+                        onCheckedChange = onOrganicDriftChange,
+                        testTag = "switch_organic_drift"
                     )
                 }
             }

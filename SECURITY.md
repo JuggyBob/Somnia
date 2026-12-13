@@ -1,13 +1,15 @@
 # Security Policy
 
-## Privacy & Offline Architecture
+## Privacy & Offline-First Architecture
 
-Somnia is designed to run entirely offline on-device:
+Somnia's audio core and personalization features run locally on-device:
 
-- No user accounts, telemetry/analytics SDKs, crash reporters, or third-party ad libraries are included.
-- Generated audio, mix and binaural presets, language selection, and appearance preferences stay local to the device (stored via Room `somnia.db`, DataStore `somnia_prefs`, and `somnia_locale_prefs`).
-- Device audio selection uses the Android system document picker (`OpenDocument` with persistable read URI grants) or scoped `Downloads` audio access when explicitly permitted by the user (`READ_MEDIA_AUDIO` on API 33+, `READ_EXTERNAL_STORAGE` on API 24–32).
-- External links in **Settings → Support** open in the user's chosen external browser or app via `ACTION_VIEW` rather than an embedded WebView.
+- **No accounts, telemetry, or ads:** No user accounts, telemetry/analytics SDKs, crash reporters, or third-party ad libraries are included.
+- **Local storage:** Generated audio, mix and binaural presets, tags/pins, language selection, bedtime schedules, and appearance preferences stay local to the device (stored via Room `somnia.db`, DataStore `somnia_prefs`, and `somnia_locale_prefs`).
+- **Scoped device audio access:** Local audio selection uses the Android system document picker (`OpenDocument` with persistable read URI grants) or scoped `Downloads` audio access when explicitly permitted by the user (`READ_MEDIA_AUDIO` on API 33+, `READ_EXTERNAL_STORAGE` on API 24–32).
+- **Minimal system scheduling:** Bedtime wind-down reminders use standard `AlarmManager` scheduling and `RECEIVE_BOOT_COMPLETED` (via an unexported `BedtimeBootReceiver`) solely to restore the user's opted-in daily alarm after device reboots or time/timezone changes.
+- **Optional GitHub Releases update check:** When triggered manually in **Settings → About** or enabled via **Check automatically**, Somnia sends an anonymous HTTPS `GET` request to `https://api.github.com/repos/JuggyBob/Somnia/releases/latest` (no user identifiers or device telemetry). Selecting **Install update** hands off the APK download link or GitHub release URL to the user's chosen external browser or installer via `ACTION_VIEW`.
+- **External Support links:** Links in **Settings → Support** open in the user's chosen external browser or app via `ACTION_VIEW` rather than an embedded WebView.
 
 ## Reporting a Vulnerability
 

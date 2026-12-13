@@ -18,9 +18,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -51,7 +54,8 @@ fun CategoryEntryCard(
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
-    emphasized: Boolean = false
+    emphasized: Boolean = false,
+    badgeText: String? = null
 ) {
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -116,6 +120,21 @@ fun CategoryEntryCard(
                 )
             }
 
+            if (!badgeText.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(100.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.width(8.dp))
 
             Icon(
@@ -132,7 +151,9 @@ fun SoundOptionRow(
     type: SoundType,
     inMix: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFavorite: Boolean? = null,
+    onToggleFavorite: (() -> Unit)? = null
 ) {
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -192,7 +213,29 @@ fun SoundOptionRow(
                 )
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            if (isFavorite != null && onToggleFavorite != null) {
+                val localizedSoundName = type.localizedName()
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag("sound_favorite_${type.name.lowercase()}")
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        contentDescription = stringResource(
+                            if (isFavorite) R.string.sound_favorite_remove_cd else R.string.sound_favorite_add_cd,
+                            localizedSoundName
+                        ),
+                        tint = if (isFavorite) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.width(10.dp))
+            }
 
             if (inMix) {
                 Surface(

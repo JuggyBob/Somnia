@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.example.R
+import com.example.model.SoundType
 import java.util.Locale
 
 enum class AppLanguage(
@@ -102,7 +103,16 @@ data class AppSettings(
     val fadeDurationSeconds: Int = 3,
     val pauseOnHeadphonesDisconnected: Boolean = true,
     val resumeAfterInterruption: Boolean = true,
-    val autoCheckUpdates: Boolean = true
+    val autoCheckUpdates: Boolean = true,
+    val masterWarmth: Float = 0f,
+    val organicDrift: Boolean = false,
+    val pinnedBuiltInPresetIds: Set<String> = emptySet(),
+    val bedtimeReminderEnabled: Boolean = false,
+    val bedtimeHour: Int = 22,
+    val bedtimeMinute: Int = 30,
+    val bedtimeFadeInSeconds: Int = 30,
+    val bedtimePresetId: String? = null,
+    val favoriteSoundTypes: Set<SoundType> = emptySet()
 ) {
     val effectiveAccentArgb: Long
         get() = if (accentOption == AccentOption.CUSTOM) customAccentArgb else accentOption.argb
