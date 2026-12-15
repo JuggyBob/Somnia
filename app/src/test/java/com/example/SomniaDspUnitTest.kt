@@ -814,4 +814,79 @@ class SomniaDspUnitTest {
             previousTypes = types.toSet()
         }
     }
+
+    @Test
+    fun `synthesizer renders cleanly at both 24kHz power-saving default and 44_1kHz fallback and skips work on silence`() {
+        val layer = listOf(
+            SoundLayer(
+                id = "rain_rate_test",
+                type = SoundType.RAIN,
+                volume = 0.75f
+            )
+        )
+        for (rate in listOf(AmbientSynthesizer.SAMPLE_RATE, 44100)) {
+            val synth = AmbientSynthesizer(sampleRate = rate)
+            assertEquals(rate, synth.sampleRate)
+            val buf = ShortArray(2048 * 2)
+            repeat(3) {
+                synth.renderFrames(buf, 2048, layer, targetMasterGain = 1f, fadeCoeff = 0.05f)
+            }
+            var maxAbs = 0
+            var sumAbs = 0L
+            for (s in buf) {
+                val a = abs(s.toInt())
+                if (a > maxAbs) maxAbs = a
+                sumAbs += a
+            }
+            assertTrue("Expected audible output at ${rate}Hz", sumAbs > 0L)
+            assertTrue("Expected bounded output at ${rate}Hz", maxAbs <= 32767)
+        }
+
+        // Silence fast-path should zero the buffer when no layers are active and gain is zero
+        val silentSynth = AmbientSynthesizer()
+        val silentBuf = ShortArray(512 * 2) { 123 }
+        silentSynth.renderFrames(
+            outBuffer = silentBuf,
+            frameCount = 512,
+            layers = emptyList(),
+            targetMasterGain = 0f,
+            fadeCoeff = 1f
+        )
+        assertTrue("Expected silence fast-path to clear buffer", silentBuf.all { it == 0.toShort() })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `sleep timer controller deduplicates steady gain callbacks before fade-out window`() = runTest {
+        val fadeCallbacks = mutableListOf<Float>()
+        var finishCount = 0
+        val controller = SleepTimerController(
+            scope = backgroundScope,
+            onFadeFactorChanged = { fadeCallbacks.add(it) },
+            onTimerFinished = { finishCount++ },
+            nowMs = { testScheduler.currentTime }
+        )
+
+        controller.start(minutes = 1, fadeDurationSeconds = 5)
+        assertEquals(1, fadeCallbacks.size)
+        assertEquals(1f, fadeCallbacks.first(), 0.0001f)
+
+        // Advance 45 seconds (well before the 5s fade window) — no redundant 1f callbacks should fire
+        advanceTimeBy(45_000L)
+        runCurrent()
+        assertEquals(1, fadeCallbacks.size)
+        assertEquals(15_000L, controller.state.value.remainingMs)
+        assertFalse(controller.state.value.isFadingOut)
+
+        // Enter fade window and finish
+        advanceTimeBy(15_000L)
+        runCurrent()
+        assertEquals(1, finishCount)
+        assertTrue("Expected fade-out steps to emit callbacks", fadeCallbacks.size > 2)
+
+        advanceTimeBy(200L)
+        runCurrent()
+        assertEquals(1f, fadeCallbacks.last(), 0.0001f)
+    }
 }
+

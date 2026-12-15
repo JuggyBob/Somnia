@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
@@ -29,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -112,12 +115,33 @@ class SomniaPlaybackService : Service() {
     private var isInForeground = false
     private var isStopping = false
 
+    private val powerManager: PowerManager by lazy {
+        getSystemService(Context.POWER_SERVICE) as PowerManager
+    }
+
     private val wakeLock: PowerManager.WakeLock by lazy {
-        (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(
+        powerManager.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
             "Somnia:PlaybackWakeLock"
         ).apply {
             setReferenceCounted(false)
+        }
+    }
+
+    private val screenInteractive = MutableStateFlow(true)
+    private var screenReceiverRegistered = false
+    private var lastChannelLanguage: AppLanguage? = null
+    private var lastMediaStateCode: Int? = null
+    private var lastMediaActive: Boolean? = null
+    private var lastMediaTitle: String? = null
+    private var lastMediaSubtitle: String? = null
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> screenInteractive.value = false
+                Intent.ACTION_SCREEN_ON -> screenInteractive.value = true
+            }
         }
     }
 
@@ -139,7 +163,9 @@ class SomniaPlaybackService : Service() {
         isRunning = true
         currentLanguage = AppLocaleManager.getPersistedLanguage(this)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        ensureNotificationChannel(localizedServiceContext(currentLanguage))
+        screenInteractive.value = runCatching { powerManager.isInteractive }.getOrDefault(true)
+        registerScreenStateReceiver()
+        ensureNotificationChannel(localizedServiceContext(currentLanguage), currentLanguage)
 
         mediaSession = MediaSession(this, "SomniaSession").apply {
             setCallback(object : MediaSession.Callback() {
@@ -182,8 +208,9 @@ class SomniaPlaybackService : Service() {
                 engineStateFlow,
                 audioEngine.timerState,
                 audioEngine.focusState,
-                settingsRepository.settingsFlow.map { it.appLanguage }.distinctUntilChanged()
-            ) { engineState, timer, focus, appLanguage ->
+                settingsRepository.settingsFlow.map { it.appLanguage }.distinctUntilChanged(),
+                screenInteractive
+            ) { engineState, timer, focus, appLanguage, interactive ->
                 currentLanguage = appLanguage
                 val localized = localizedServiceContext(appLanguage)
                 val title = PlaybackLabelFormatter.buildLocalizedPlaybackTitle(
@@ -194,12 +221,17 @@ class SomniaPlaybackService : Service() {
                     layers = engineState.layers,
                     fallbackAppName = localized.getString(R.string.app_name)
                 )
-                val remainingSec = when {
-                    focus.isActive && focus.remainingMs > 0L ->
-                        ((focus.remainingMs + 999L) / 1000L).toInt()
-                    timer.isActive && timer.remainingMs > 0L ->
-                        ((timer.remainingMs + 999L) / 1000L).toInt()
-                    else -> 0
+                // Suppress 1Hz countdown IPCs while screen is off; ACTION_SCREEN_ON restores live mm:ss immediately
+                val remainingSec = if (!interactive) {
+                    0
+                } else {
+                    when {
+                        focus.isActive && focus.remainingMs > 0L ->
+                            ((focus.remainingMs + 999L) / 1000L).toInt()
+                        timer.isActive && timer.remainingMs > 0L ->
+                            ((timer.remainingMs + 999L) / 1000L).toInt()
+                        else -> 0
+                    }
                 }
                 ServiceSnapshot(
                     isPlaying = engineState.isPlaying,
@@ -215,14 +247,14 @@ class SomniaPlaybackService : Service() {
                 .collect { snap ->
                     if (isStopping) return@collect
                     val localized = localizedServiceContext(snap.appLanguage)
-                    ensureNotificationChannel(localized)
+                    ensureNotificationChannel(localized, snap.appLanguage)
                     updateMediaSession(snap, localized)
                     if (snap.layerCount == 0 && !snap.isPlaying && !snap.focusActive) {
                         removeForegroundAndStop()
                     } else {
                         val notification = buildNotification(snap, localized)
                         if (snap.isPlaying || snap.focusActive) {
-                            promoteToForeground(notification)
+                            promoteOrUpdateForeground(notification)
                         } else if (isInForeground) {
                             releasePlaybackWakeLock()
                             detachFromForeground()
@@ -318,6 +350,7 @@ class SomniaPlaybackService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        unregisterScreenStateReceiver()
         releasePlaybackWakeLock()
         observerJob?.cancel()
         serviceScope.cancel()
@@ -340,7 +373,7 @@ class SomniaPlaybackService : Service() {
         if (snap.layerCount == 0 && !snap.isPlaying && !snap.focusActive) {
             removeForegroundAndStop()
         } else if (snap.isPlaying || snap.focusActive) {
-            promoteToForeground(buildNotification(snap, localized))
+            promoteOrUpdateForeground(buildNotification(snap, localized))
         } else {
             releasePlaybackWakeLock()
             detachFromForeground()
@@ -363,10 +396,15 @@ class SomniaPlaybackService : Service() {
             layers = layers,
             fallbackAppName = localized.getString(R.string.app_name)
         )
-        val remainingSec = when {
-            focus.isActive && focus.remainingMs > 0L -> ((focus.remainingMs + 999L) / 1000L).toInt()
-            timer.isActive && timer.remainingMs > 0L -> ((timer.remainingMs + 999L) / 1000L).toInt()
-            else -> 0
+        val interactive = runCatching { powerManager.isInteractive }.getOrDefault(true)
+        val remainingSec = if (!interactive) {
+            0
+        } else {
+            when {
+                focus.isActive && focus.remainingMs > 0L -> ((focus.remainingMs + 999L) / 1000L).toInt()
+                timer.isActive && timer.remainingMs > 0L -> ((timer.remainingMs + 999L) / 1000L).toInt()
+                else -> 0
+            }
         }
         return ServiceSnapshot(
             isPlaying = audioEngine.isPlaying.value,
@@ -377,6 +415,15 @@ class SomniaPlaybackService : Service() {
             timerRemainingSec = remainingSec,
             appLanguage = currentLanguage
         )
+    }
+
+    private fun promoteOrUpdateForeground(notification: Notification) {
+        if (isInForeground) {
+            acquirePlaybackWakeLock()
+            notificationManager.notify(NOTIFICATION_ID, notification)
+        } else {
+            promoteToForeground(notification)
+        }
     }
 
     private fun promoteToForeground(notification: Notification) {
@@ -449,32 +496,42 @@ class SomniaPlaybackService : Service() {
             snap.isPlaying -> PlaybackState.STATE_PLAYING
             else -> PlaybackState.STATE_PAUSED
         }
-        val actions = PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_STOP
-
-        mediaSession.isActive = snap.layerCount > 0 || snap.isPlaying
-        mediaSession.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(actions)
-                .setState(
-                    stateCode,
-                    PlaybackState.PLAYBACK_POSITION_UNKNOWN,
-                    if (snap.isPlaying) 1f else 0f
-                )
-                .build()
-        )
+        val active = snap.layerCount > 0 || snap.isPlaying
+        if (lastMediaActive != active) {
+            mediaSession.isActive = active
+            lastMediaActive = active
+        }
+        if (lastMediaStateCode != stateCode) {
+            val actions = PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_STOP
+            mediaSession.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(
+                        stateCode,
+                        PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                        if (snap.isPlaying) 1f else 0f
+                    )
+                    .build()
+            )
+            lastMediaStateCode = stateCode
+        }
 
         val subtitle = buildSubtitle(snap, localized)
-        mediaSession.setMetadata(
-            MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, snap.playbackTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, localized.getString(R.string.app_name))
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, -1L)
-                .build()
-        )
+        if (lastMediaTitle != snap.playbackTitle || lastMediaSubtitle != subtitle) {
+            mediaSession.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, snap.playbackTitle)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, localized.getString(R.string.app_name))
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, -1L)
+                    .build()
+            )
+            lastMediaTitle = snap.playbackTitle
+            lastMediaSubtitle = subtitle
+        }
     }
 
     private fun buildNotification(snap: ServiceSnapshot, localized: Context): Notification {
@@ -593,7 +650,9 @@ class SomniaPlaybackService : Service() {
         }
     }
 
-    private fun ensureNotificationChannel(localized: Context) {
+    private fun ensureNotificationChannel(localized: Context, language: AppLanguage) {
+        if (lastChannelLanguage == language) return
+        lastChannelLanguage = language
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -605,6 +664,26 @@ class SomniaPlaybackService : Service() {
             }
             notificationManager.createNotificationChannel(channel)
         }
+    }
+
+    private fun registerScreenStateReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenStateReceiver, filter)
+        }
+        screenReceiverRegistered = true
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        if (!screenReceiverRegistered) return
+        runCatching { unregisterReceiver(screenStateReceiver) }
+        screenReceiverRegistered = false
     }
 
     private data class EnginePlaybackSnapshot(

@@ -34,6 +34,10 @@ class LocalAudioController(
         lastIsPlaying = isPlaying
         lastMasterGain = masterGain
 
+        if (players.isEmpty() && layers.none { it.type == SoundType.LOCAL_AUDIO && it.localTrack != null }) {
+            return
+        }
+
         val localLayers = layers.filter { it.type == SoundType.LOCAL_AUDIO && it.localTrack != null }
         val activeIds = localLayers.map { it.id }.toSet()
 
@@ -75,6 +79,7 @@ class LocalAudioController(
     fun updateMasterGain(masterGain: Float, isPlaying: Boolean, layers: List<SoundLayer>) {
         lastMasterGain = masterGain
         lastIsPlaying = isPlaying
+        if (players.isEmpty()) return
         for (layer in layers) {
             if (layer.type != SoundType.LOCAL_AUDIO) continue
             val holder = players[layer.id] ?: continue
@@ -132,8 +137,10 @@ class LocalAudioController(
         if (!holder.isPrepared) return
         try {
             val clamped = volume.coerceIn(0f, 1f)
-            holder.currentVolume = clamped
-            holder.player.setVolume(clamped, clamped)
+            if (kotlin.math.abs(clamped - holder.currentVolume) > 0.0005f) {
+                holder.currentVolume = clamped
+                holder.player.setVolume(clamped, clamped)
+            }
             if (shouldPlay) {
                 if (!holder.player.isPlaying) {
                     holder.player.start()

@@ -61,15 +61,18 @@ class FocusTimerController(
             var currentCycle = 1
             var phaseTotalMs = focusTotalMs
             var phaseEndMs = nowMs() + focusTotalMs
+            var remainingMs = focusTotalMs
 
             while (true) {
-                delay(250L)
+                val tickMs = if (remainingMs > 2_000L) 1000L else 250L
+                delay(tickMs)
                 var transitionedTo: FocusPhase? = null
                 var finishedAll = false
 
                 synchronized(lock) {
                     if (generation != myGen) return@launch
                     val remaining = (phaseEndMs - nowMs()).coerceAtLeast(0L)
+                    remainingMs = remaining
                     if (remaining > 0L) {
                         _state.value = _state.value.copy(
                             isActive = true,

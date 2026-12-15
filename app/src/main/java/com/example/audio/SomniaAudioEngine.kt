@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.StringRes
@@ -72,7 +73,9 @@ class SomniaAudioEngine(
     val events: SharedFlow<UiText> = _events.asSharedFlow()
 
     private var currentSettings = AppSettings()
-    private val synthesizer = AmbientSynthesizer()
+
+    @Volatile
+    private var synthesizer = AmbientSynthesizer()
 
     @Volatile
     private var duckMultiplier = 1f
@@ -355,10 +358,10 @@ class SomniaAudioEngine(
         ExternalControlsUpdater.notifyAll(context)
 
         val totalMs = fadeInSeconds.coerceIn(3, 120) * 1000L
-        val steps = (totalMs / 100L).toInt().coerceAtLeast(10)
+        val steps = (totalMs / 200L).toInt().coerceAtLeast(5)
         gentleFadeJob = scope.launch {
             for (step in 1..steps) {
-                delay(100L)
+                delay(200L)
                 if (!_isPlaying.value) break
                 val fraction = step.toFloat() / steps.toFloat()
                 // Smooth ease-in curve
@@ -426,7 +429,11 @@ class SomniaAudioEngine(
             return
         }
         scope.launch(Dispatchers.IO) {
-            val pcm = AmbientSynthesizer.renderStandaloneChimePcm(pitchHz)
+            val chimeRate = synthesizer.sampleRate
+            val pcm = AmbientSynthesizer.renderStandaloneChimePcm(
+                pitchHz = pitchHz,
+                sampleRate = chimeRate
+            )
             val byteSize = pcm.size * 2
             val track = runCatching {
                 AudioTrack.Builder()
@@ -439,7 +446,7 @@ class SomniaAudioEngine(
                     .setAudioFormat(
                         AudioFormat.Builder()
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(AmbientSynthesizer.SAMPLE_RATE)
+                            .setSampleRate(chimeRate)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                             .build()
                     )
@@ -794,15 +801,33 @@ class SomniaAudioEngine(
         synthRunning.set(true)
         synthThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            val sampleRate = AmbientSynthesizer.SAMPLE_RATE
-            val minBufBytes = AudioTrack.getMinBufferSize(
+            var sampleRate = AmbientSynthesizer.SAMPLE_RATE
+            var minBufBytes = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(8192)
+            )
+            if (minBufBytes <= 0) {
+                sampleRate = 44100
+                minBufBytes = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+            }
+            minBufBytes = minBufBytes.coerceAtLeast(8192)
+
+            if (synthesizer.sampleRate != sampleRate) {
+                synthesizer = AmbientSynthesizer(sampleRate = sampleRate)
+            }
+
+            // Large ~170ms blocks inside a ~512ms deep ring buffer cut audio thread wakeups ~7x
+            val framesPerBlock = 4096
+            val blockBytes = framesPerBlock * 2 * 2
+            val bufferBytes = (blockBytes * 3).coerceAtLeast(minBufBytes * 4)
 
             val track = try {
-                AudioTrack.Builder()
+                val builder = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -816,9 +841,12 @@ class SomniaAudioEngine(
                             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                             .build()
                     )
-                    .setBufferSizeInBytes(minBufBytes * 2)
+                    .setBufferSizeInBytes(bufferBytes)
                     .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_POWER_SAVING)
+                }
+                builder.build()
             } catch (_: Exception) {
                 synthRunning.set(false)
                 _events.tryEmit(UiText.Resource(R.string.mix_audio_init_error))
@@ -826,8 +854,8 @@ class SomniaAudioEngine(
             }
 
             audioTrack = track
-            val framesPerBlock = 1024
             val pcmBuffer = ShortArray(framesPerBlock * 2)
+            val rateScale = 44100f / sampleRate.toFloat()
 
             try {
                 synthesizer.reset()
@@ -840,11 +868,12 @@ class SomniaAudioEngine(
                             timerFadeMultiplier *
                             gentleFadeMultiplier
                         ).coerceIn(0f, 1f)
-                    val fadeCoeff = when {
+                    val baseFadeCoeff = when {
                         currentSettings.fadeDurationSeconds <= 2 -> 0.0028f
                         currentSettings.fadeDurationSeconds <= 5 -> 0.0014f
                         else -> 0.0007f
                     }
+                    val fadeCoeff = (baseFadeCoeff * rateScale).coerceIn(0.0001f, 0.08f)
                     synthesizer.renderFrames(
                         outBuffer = pcmBuffer,
                         frameCount = framesPerBlock,

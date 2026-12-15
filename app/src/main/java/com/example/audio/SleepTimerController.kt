@@ -47,22 +47,29 @@ class SleepTimerController(
                 isFadingOut = false
             )
         }
+        var lastAppliedFactor = 1f
         onFadeFactorChanged(1f)
 
         val job = scope.launch {
-            val tickMs = 250L
+            var remainingMs = totalMs
             while (true) {
+                val tickMs = if (remainingMs > fadeOutWindowMs + 1_500L) 1000L else 250L
                 delay(tickMs)
                 var finished = false
                 var factorToApply: Float? = null
                 synchronized(lock) {
                     if (generation != myGen) return@launch
                     val remaining = (endTimeMs - nowMs()).coerceAtLeast(0L)
+                    remainingMs = remaining
                     val fading = remaining <= fadeOutWindowMs && fadeOutWindowMs > 0L
-                    factorToApply = if (fading) {
+                    val nextFactor = if (fading) {
                         (remaining.toFloat() / fadeOutWindowMs.toFloat()).coerceIn(0f, 1f)
                     } else {
                         1f
+                    }
+                    if (kotlin.math.abs(nextFactor - lastAppliedFactor) > 0.0005f) {
+                        lastAppliedFactor = nextFactor
+                        factorToApply = nextFactor
                     }
                     if (remaining <= 0L) {
                         finished = true
