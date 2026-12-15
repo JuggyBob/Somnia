@@ -1,0 +1,150 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
+const releaseApk = "https://github.com/JuggyBob/Somnia/releases/download/v1.1.0/somnia-1.1.0.apk";
+const repo = "https://github.com/JuggyBob/Somnia";
+---
+<BaseLayout
+  title="Docs — Somnia"
+  description="The essentials: installing and updating Somnia, mixing 36 synthesized sounds, presets and JSON backup, sleep and Pomodoro timers, guided breathing, appearance and languages, system controls, building from source, and privacy."
+  current="docs"
+>
+  <div class="wrap docs-layout">
+    <nav class="docs-nav" aria-label="Documentation sections">
+      <a href="#install">Install &amp; update</a>
+      <a href="#mixing">Mixing sounds</a>
+      <a href="#presets">Presets &amp; backup</a>
+      <a href="#timers">Timers &amp; breathing</a>
+      <a href="#appearance">Appearance &amp; language</a>
+      <a href="#system">System controls</a>
+      <a href="#build">Build from source</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+    </nav>
+
+    <article class="docs-body">
+      <section id="install">
+        <h2>Install &amp; update</h2>
+        <p>Download the APK from <a href={repo + "/releases/tag/v1.1.0"} target="_blank" rel="noopener">GitHub Releases</a> and open it. Android may ask you to allow your file manager to install apps — that is the only prompt. Somnia itself stays offline; the only network feature is the optional update checker.</p>
+        <ul>
+          <li><strong>Checking for updates:</strong> open <strong>Settings → About → Updates</strong> and tap <strong>Check for updates</strong>, or turn on automatic checks on launch.</li>
+          <li><strong>How it decides:</strong> the checker queries the GitHub Releases API for the latest Somnia release. A missing release (404 / none published) is treated quietly as up-to-date.</li>
+          <li><strong>When an update exists:</strong> the release notes are shown in Markdown, and <strong>Install update</strong> hands the APK/release link to an external handler.</li>
+        </ul>
+        <p><a class="btn btn-primary btn-sm" href={releaseApk}>Download 1.1.0 APK</a></p>
+      </section>
+
+      <section id="mixing">
+        <h2>Mixing sounds</h2>
+        <p>Somnia’s <code>AmbientSynthesizer</code> generates <strong>36 sound types across 6 categories</strong> in real time — nothing is streamed:</p>
+        <ul>
+          <li><strong>7 color noises:</strong> White, Pink, Brown, Blue, Violet, Gray and Green.</li>
+          <li><strong>14 nature &amp; weather:</strong> Steady Rain, Light Rain, Rain on Roof, Heavy Downpour, Distant Thunder, Ocean Waves, Flowing Stream, Waterfall, Wind Through Trees, Blizzard Wind, Rustling Leaves, Night Ambience, Pond Frogs and Summer Cicadas.</li>
+          <li><strong>10 cozy, home &amp; travel:</strong> Fireplace, Pellet Stove, Fan Hum, Washing Machine, Clock Tick, Heartbeat (45–80 BPM), Train Cabin, Airplane Cabin, Car in Rain and Spaceship Hum.</li>
+          <li><strong>Meditative harmonics:</strong> Singing Bowl, Wind Chimes and Warm Drone Pad.</li>
+          <li><strong>Binaural tones:</strong> stereo-isolated left/right synthesis, 40–600 Hz carrier with a 0.5–40 Hz beat and fine-grained Hz controls.</li>
+          <li><strong>Device audio:</strong> your downloaded files, browsed with search and sort, or a single track via the system document picker.</li>
+        </ul>
+        <ul>
+          <li><strong>Shaping a mix:</strong> per-layer volume, mute/unmute and sound-specific parameters, then global <strong>Mix Tone</strong> — Master Warmth (low-pass warmth) and Organic Drift — through soft-clipping stereo output.</li>
+          <li><strong>Finding sounds:</strong> search all 36 sounds in <strong>Add Sound</strong>, or star favourites into a pinned top section.</li>
+          <li><strong>“Surprise me”:</strong> generate a cohesive two- to three-layer mix in one tap, with Snackbar Undo if you prefer your previous mix.</li>
+        </ul>
+        <div class="mock-card docs-mock" aria-hidden="true">
+          <div class="mock-body">
+            <div class="mock-title">Add Sound</div>
+            <div class="mock-row"><span class="mock-pill">Color Noises · 7</span><span class="mock-pill">Nature &amp; Weather · 14</span></div>
+            <div class="mock-row"><span class="mock-pill">Cozy, Home &amp; Travel · 10</span><span class="mock-price">search across all 36</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="presets">
+        <h2>Presets &amp; backup</h2>
+        <ul>
+          <li><strong>Two kinds of preset:</strong> full-mix presets (<code>MixPreset</code> — five built in, plus your own) and standalone binaural-only presets (<code>BinauralPreset</code>), stored locally in Room. Saving a binaural preset never modifies your current mix.</li>
+          <li><strong>Tags:</strong> label mix presets General, Sleep, Study or Relax, then filter by tag.</li>
+          <li><strong>Pinning:</strong> pin favourites to the top of the list — the top two pinned/featured presets appear on the home screen widget.</li>
+          <li><strong>Backup &amp; share:</strong> export, import or share presets as <code>somnia-presets-v1</code> JSON files.</li>
+          <li><strong>Binaural grid:</strong> with more than four binaural presets, the grid pages two by two horizontally with dots and previous/next controls.</li>
+        </ul>
+      </section>
+
+      <section id="timers">
+        <h2>Timers, breathing &amp; bedtime</h2>
+        <h3>Sleep Timer</h3>
+        <ul>
+          <li>Quick presets — 15, 30, 45, 60, 90 minutes — or a custom countdown from 1 to 480 minutes.</li>
+          <li>The fade-out length is configurable, and an explicit <strong>Stop</strong> cancels the timer and fade cleanly.</li>
+        </ul>
+        <h3>Focus / Pomodoro Mode</h3>
+        <ul>
+          <li>Configurable focus and break intervals over 2, 4 or 6 cycles, or continuous running, with optional transition chimes.</li>
+          <li>Breaks can pause, or play a dedicated break preset — your custom mix is automatically restored when focus resumes.</li>
+          <li>A foreground service keeps sessions running across screen-off breaks.</li>
+        </ul>
+        <h3>Guided Breathing</h3>
+        <ul>
+          <li>An animated breathing orb with three patterns — <strong>4-7-8 Relax</strong>, <strong>4-4-4-4 Box</strong> and <strong>5-5 Calm</strong> — plus optional gentle phase chimes.</li>
+        </ul>
+        <h3>Bedtime Reminder</h3>
+        <ul>
+          <li>A daily scheduled notification with a <strong>Start Mix</strong> action that fades your current mix (or a chosen preset) in gently over 5–120 seconds — 30 seconds by default.</li>
+          <li>Automatically rescheduled across reboots and time/timezone changes.</li>
+        </ul>
+      </section>
+
+      <section id="appearance">
+        <h2>Appearance &amp; language</h2>
+        <ul>
+          <li><strong>Themes:</strong> Light, Dark, AMOLED true-black and Follow-system, with preset or custom accent colours.</li>
+          <li><strong>15 bundled offline fonts:</strong> Plus Jakarta Sans (default), Poppins, JetBrains Mono, Inter, Roboto, Lato, Montserrat, Nunito, Open Sans, Source Sans 3, DM Sans, Manrope, Merriweather, Lora and Work Sans — with automatic per-glyph script fallback.</li>
+          <li><strong>10 languages:</strong> System default, English, Deutsch, Italiano, Français, Español, Português (Brasil), 简体中文, 日本語, हिन्दी and Русский, with Android 13+ system App Language sync.</li>
+          <li><strong>Motion:</strong> calm Material 3 transitions honour both the in-app animations setting and Android’s reduced-motion setting.</li>
+        </ul>
+      </section>
+
+      <section id="system">
+        <h2>System controls</h2>
+        <ul>
+          <li><strong>Quick Settings tile:</strong> play/pause or open Somnia from the Quick Settings shade.</li>
+          <li><strong>Home screen widget:</strong> toggle playback, check active sleep/focus timers, and launch your top pinned presets.</li>
+          <li><strong>Foreground playback service:</strong> a <code>mediaPlayback</code> service with MediaSession lockscreen and notification controls, audio-focus handling, automatic pause on headphone disconnect, and a partial wake lock during active playback or focus sessions.</li>
+        </ul>
+      </section>
+
+      <section id="build">
+        <h2>Build from source</h2>
+        <p>Somnia is written in <strong>Kotlin</strong> (compileSdk 36, minSdk 24, targetSdk 36) with Jetpack Compose and Material 3. Requirements: JDK 17+ and the Android SDK. On a fresh clone, decode the debug keystore once so <code>debugConfig</code> signing can locate it:</p>
+        <div class="codeblock"><code>base64 -d debug.keystore.base64 &gt; debug.keystore
+gradle :app:assembleDebug
+gradle :app:testDebugUnitTest --tests com.example.SomniaDspUnitTest --tests com.example.ExampleUnitTest</code></div>
+        <p>For the full DSP, persistence and lifecycle breakdown see <a href={repo + "/blob/main/ARCHITECTURE.md"} target="_blank" rel="noopener">ARCHITECTURE.md</a> in the repository. The project source is MIT-licensed; bundled fonts and third-party notices are documented in <code>THIRD_PARTY_LICENSES.md</code>.</p>
+      </section>
+
+      <section id="privacy">
+        <h2>Privacy</h2>
+        <ul>
+          <li><strong>No accounts, no analytics.</strong> The audio core is offline-first: sounds are synthesized on your device.</li>
+          <li><strong>On-device storage:</strong> presets live in Room and settings/active-mix snapshots in DataStore Preferences. Preset JSON leaves the device only when you export or share it.</li>
+          <li><strong>No broad storage permission:</strong> local audio is picked through the Android system document picker, or browsed among downloaded audio.</li>
+          <li><strong>One optional network call:</strong> the update checker queries <code>api.github.com/repos/JuggyBob/Somnia/releases/latest</code> — manually, or on launch if you enable automatic checks. Full details: <a href={repo + "/blob/main/SECURITY.md"} target="_blank" rel="noopener">SECURITY.md</a>.</li>
+        </ul>
+      </section>
+
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <ul>
+          <li><strong>Playback paused after unplugging headphones?</strong> That is Somnia’s audio-focus behaviour: the foreground service pauses automatically on headphone disconnect. Press play (or use the Quick Settings tile / widget) to resume.</li>
+          <li><strong>A timer fade ended playback?</strong> Explicit Stop cancels sleep timers and fades cleanly, so a stopped timer will not restart playback later. Restart the mix from the Mix screen.</li>
+          <li><strong>No update offered?</strong> If the releases endpoint has nothing published yet, the checker treats that as up-to-date rather than erroring. Try a manual check in <strong>Settings → About → Updates</strong>.</li>
+          <li><strong>Bedtime reminder after a reboot?</strong> It is rescheduled automatically across reboots and time/timezone changes — make sure notifications are allowed for Somnia so the reminder can appear.</li>
+          <li><strong>Can’t find a sound?</strong> Use the Add Sound search across all categories, or star it as a favourite so it stays in the pinned top section.</li>
+          <li><strong>Still stuck?</strong> <a href={repo + "/issues"} target="_blank" rel="noopener">Open an issue on GitHub</a> with what you tapped and what you expected.</li>
+        </ul>
+        <p><a class="btn btn-ghost btn-sm" href={base}>Back to the Somnia home page</a></p>
+      </section>
+    </article>
+  </div>
+</BaseLayout>

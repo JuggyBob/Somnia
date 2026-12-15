@@ -1,0 +1,243 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import HeroPhones from "../components/HeroPhones";
+import Gallery from "../components/Gallery";
+import Counter from "../components/Counter";
+
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
+const releaseApk = "https://github.com/JuggyBob/Somnia/releases/download/v1.1.0/somnia-1.1.0.apk";
+const repo = "https://github.com/JuggyBob/Somnia";
+---
+<BaseLayout
+  title="Somnia — Offline Android sound mixer in Kotlin"
+  description="Somnia is an offline Android sound mixer built with Kotlin and Jetpack Compose: 36 synthesized sounds in 6 categories, presets, sleep and Pomodoro timers, guided breathing, and your own device audio. No accounts, no analytics."
+  current="home"
+>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="reveal">
+        <span class="eyebrow"><span class="dot"></span> Kotlin · Version 1.1.0 · Android 7.0+</span>
+        <h1>Layer rain, firelight and tone. <span class="grad">Mix your own quiet.</span></h1>
+        <p class="hero-sub">
+          Somnia is an offline Android sound mixer built with Kotlin and Jetpack Compose.
+          Combine locally synthesized color noises, nature soundscapes, cozy home and travel
+          ambiences, meditative harmonics, stereo binaural tones, and audio files from your
+          device — with no user accounts and no analytics.
+        </p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href={releaseApk}>Download 1.1.0</a>
+          <a class="btn btn-ghost" href={base + "#sounds"}>Explore the sounds</a>
+        </div>
+        <p class="hero-note">Free APK from GitHub Releases. Written in Kotlin — see the tech stack below.</p>
+        <div class="hero-stats">
+          <div class="stat"><b><Counter value={36} client:visible /></b><span>Synthesized sounds</span></div>
+          <div class="stat"><b><Counter value={6} client:visible /></b><span>Categories</span></div>
+          <div class="stat"><b><Counter value={10} client:visible /></b><span>Languages</span></div>
+          <div class="stat"><b><Counter value={15} client:visible /></b><span>Bundled fonts</span></div>
+        </div>
+      </div>
+      <HeroPhones base={base} client:visible />
+    </div>
+  </section>
+
+  <div class="marquee" aria-label="Sounds and features">
+    <div class="marquee-track">
+      <span>36 SOUNDS</span><span>6 CATEGORIES</span><span>COLOR NOISE</span><span>NATURE &amp; WEATHER</span><span>BINAURAL TONES</span><span>SLEEP TIMER</span><span>POMODORO FOCUS</span><span>10 LANGUAGES</span><span>15 FONTS</span><span>OFFLINE</span>
+      <span aria-hidden="true">36 SOUNDS</span><span aria-hidden="true">6 CATEGORIES</span><span aria-hidden="true">COLOR NOISE</span><span aria-hidden="true">NATURE &amp; WEATHER</span><span aria-hidden="true">BINAURAL TONES</span><span aria-hidden="true">SLEEP TIMER</span><span aria-hidden="true">POMODORO FOCUS</span><span aria-hidden="true">10 LANGUAGES</span><span aria-hidden="true">15 FONTS</span><span aria-hidden="true">OFFLINE</span>
+    </div>
+  </div>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Why Somnia</span>
+        <h2>Built for mixing,<br />not for streaming.</h2>
+        <p>Every sound is synthesized on your phone in real time. No accounts, no catalogue to browse, nothing to stream — just layers you shape and presets you keep.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="card reveal">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2-7 4 14 3-10 2 3h4"/></svg></div>
+          <h3>Real-time procedural mixer</h3>
+          <p>The <code>AmbientSynthesizer</code> engine generates 36 sound types on-device, with per-layer volume, mute and parameters, plus global Mix Tone controls — Master Warmth and Organic Drift.</p>
+        </article>
+        <article class="card reveal reveal-d1">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></div>
+          <h3>Search, favourites &amp; “Surprise me”</h3>
+          <p>Filter all 36 sounds from Add Sound, star favourites into a pinned top section, or generate a cohesive two- to three-layer mix in one tap — with Snackbar Undo.</p>
+        </article>
+        <article class="card reveal reveal-d2">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+          <h3>Your device audio, mixed in</h3>
+          <p>Browse downloaded audio with search and sort, or pick a single track through the Android system document picker — no broad storage permission needed.</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></div>
+          <h3>Presets worth keeping</h3>
+          <p>Tag full-mix presets — General, Sleep, Study, Relax — filter by tag, pin favourites to the top, and back up or share them as <code>somnia-presets-v1</code> JSON.</p>
+        </article>
+        <article class="card reveal reveal-d1">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+          <h3>Sleep &amp; Pomodoro focus timers</h3>
+          <p>Sleep presets from 15 to 90 minutes, a custom 1–480 minute countdown with fade-out, and a Pomodoro timer with configurable focus and break intervals.</p>
+        </article>
+        <article class="card reveal reveal-d2">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21c-4.5-3-7-6.4-7-10a7 7 0 0 1 14 0c0 3.6-2.5 7-7 10z"/><path d="M12 3v18"/></svg></div>
+          <h3>Breathing, bedtime &amp; system controls</h3>
+          <p>Guided breathing patterns with an animated orb, a bedtime reminder with gentle fade-in, a Quick Settings tile, and a home screen widget for playback and timers.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="sounds" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">The sound library</span>
+        <h2>36 sounds. Six categories.<br />Zero audio files streamed.</h2>
+        <p>Everything below is synthesized locally by the mixer, except your own device audio, which is mixed in alongside the procedural layers.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="card reveal">
+          <span class="cat-count">7 sounds</span>
+          <h3>Color noises</h3>
+          <p>White, Pink, Brown, Blue, Violet, Gray and Green noise — the building blocks you shape per layer, then warm with the Master Warmth low-pass filter.</p>
+        </article>
+        <article class="card reveal reveal-d1">
+          <span class="cat-count">14 soundscapes</span>
+          <h3>Nature &amp; weather</h3>
+          <p>Steady Rain, Light Rain, Rain on Roof, Heavy Downpour, Distant Thunder, Ocean Waves, Flowing Stream, Waterfall, Wind Through Trees, Blizzard Wind, Rustling Leaves, Night Ambience, Pond Frogs and Summer Cicadas.</p>
+        </article>
+        <article class="card reveal reveal-d2">
+          <span class="cat-count">10 ambiences</span>
+          <h3>Cozy, home &amp; travel</h3>
+          <p>Fireplace, Pellet Stove, Fan Hum, Washing Machine, Clock Tick, Heartbeat, Train Cabin, Airplane Cabin, Car in Rain and Spaceship Hum.</p>
+        </article>
+        <article class="card reveal">
+          <span class="cat-count">3 textures</span>
+          <h3>Meditative &amp; harmonic</h3>
+          <p>Singing Bowl, Wind Chimes and Warm Drone Pad — soft harmonic layers to sit under a mix.</p>
+        </article>
+        <article class="card reveal reveal-d1">
+          <span class="cat-count">Stereo tones</span>
+          <h3>Binaural tones</h3>
+          <p>Left and right frequencies synthesized separately — carrier tones from 40 to 600 Hz with a 0.5 to 40 Hz beat — plus built-in and user-saved binaural presets.</p>
+        </article>
+        <article class="card reveal reveal-d2">
+          <span class="cat-count">Your files</span>
+          <h3>Device audio</h3>
+          <p>Downloaded tracks browsed with search and sort, or a single track via the system document picker, mixed cleanly with your synthesized layers.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="timers" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Timers &amp; tones</span>
+        <h2>Fade out gently.<br />Focus in cycles.</h2>
+        <p>The sleep and focus timers share one sheet, and binaural presets live in their own browsable grid — separate from your full-mix presets.</p>
+      </div>
+      <div class="themes-grid">
+        <article class="theme-card dark reveal">
+          <div>
+            <h3>Sleep &amp; Pomodoro timers</h3>
+            <p>Quick sleep presets (15, 30, 45, 60, 90 min) or a custom 1–480 minute countdown with a smooth, configurable fade-out. Focus mode runs configurable intervals over 2, 4 or 6 cycles — or continuous — with optional chimes and a break preset that restores your mix afterwards.</p>
+            <span class="tag">Sleep timer · Focus mode</span>
+          </div>
+          <div class="phone"><span class="side-btn power"></span><span class="side-btn vol"></span><div class="phone-screen"><img src={base + "screenshots/sleep-timer.webp"} alt="Somnia sleep and focus timer sheet with duration presets" loading="lazy" /></div></div>
+        </article>
+        <article class="theme-card amoled reveal reveal-d1">
+          <div>
+            <h3>Binaural tones &amp; presets</h3>
+            <p>Fine-grained Hz controls for each ear, built-in presets, and your own saved binaural presets stored separately from full mixes — paged two by two when you have more than four.</p>
+            <span class="tag">40–600 Hz · 0.5–40 Hz beat</span>
+          </div>
+          <div class="phone"><span class="side-btn power"></span><span class="side-btn vol"></span><div class="phone-screen"><img src={base + "screenshots/binaural.webp"} alt="Somnia binaural beats screen with frequency controls and saved presets" loading="lazy" /></div></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section showcase" id="screenshots" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Screenshots</span>
+        <h2>Real screens,<br />straight from 1.1.0.</h2>
+        <p>Captured from v1.1.0 on an emulator. Drag, swipe, or use the buttons — every screen is here.</p>
+      </div>
+      <Gallery base={base} client:visible />
+    </div>
+  </section>
+
+  <section class="section" id="privacy" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Private by design</span>
+        <h2>Offline first.<br />No account. No analytics.</h2>
+        <p>Somnia’s audio core works entirely on-device. Presets are stored locally in Room, and settings live in DataStore — nothing is uploaded.</p>
+      </div>
+      <div class="themes-grid">
+        <div class="reveal" style="display:grid;place-items:center;align-content:start">
+          <div class="phone" style="width:min(300px,88%)">
+            <span class="side-btn power"></span>
+            <span class="side-btn vol"></span>
+            <span class="side-btn left"></span>
+            <div class="phone-screen"><img src={base + "screenshots/mix.webp"} alt="Somnia Mix screen with the active mix built entirely on-device" loading="lazy" /></div>
+          </div>
+          <p style="margin-top:16px;color:var(--muted);font-size:0.9rem;text-align:center">Your mix is synthesized on-device — no account, no streaming.</p>
+        </div>
+        <div style="display:grid;gap:14px;align-content:start">
+          <article class="card reveal" style="padding:20px 22px">
+            <h3>Local storage only</h3>
+            <p>Mix presets, binaural presets and your active mix snapshot are stored locally. Preset backups travel only when you export or share them yourself as JSON.</p>
+          </article>
+          <article class="card reveal reveal-d1" style="padding:20px 22px">
+            <h3>No broad file access</h3>
+            <p>Pick a single track with the Android system document picker, or browse downloaded audio — Somnia never needs broad storage permission.</p>
+          </article>
+          <article class="card reveal reveal-d2" style="padding:20px 22px">
+            <h3>One optional network call</h3>
+            <p>The update checker in Settings → About → Updates queries the GitHub Releases API for the latest Somnia release. Nothing else phones home.</p>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="tech" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Built in Kotlin</span>
+        <h2>Kotlin, Compose,<br />and a stereo DSP core.</h2>
+        <p>Somnia is a Kotlin Android app (compileSdk 36, minSdk 24, targetSdk 36) built on Jetpack Compose and Material 3, with a procedural stereo PCM audio engine at its heart.</p>
+      </div>
+      <article class="card reveal" style="padding:14px 26px">
+        <div class="spec-rows">
+          <div class="spec-row"><b>Language</b><span>Kotlin · Jetpack Compose · Material 3 · Navigation Compose</span></div>
+          <div class="spec-row"><b>Audio</b><span>Procedural stereo PCM DSP (<code>AmbientSynthesizer</code>) · MediaPlayer mixing · soft-clipping output</span></div>
+          <div class="spec-row"><b>Storage</b><span>Room v3 (mix &amp; binaural presets) · DataStore Preferences (settings &amp; active mix)</span></div>
+          <div class="spec-row"><b>System</b><span>Foreground <code>mediaPlayback</code> service + MediaSession · Quick Settings tile · home screen widget · AlarmManager</span></div>
+          <div class="spec-row"><b>Updates</b><span>Optional GitHub Releases checker with Markdown release notes</span></div>
+          <div class="spec-row"><b>Build</b><span>Android Gradle Plugin 9.1.1 · Gradle 9.3.1 · JDK 17+</span></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" id="download" style="padding-top:0">
+    <div class="wrap">
+      <div class="download-card reveal">
+        <span class="kicker">Somnia</span>
+        <h2>Get 1.1.0</h2>
+        <p>Download the APK from GitHub Releases and mix your first layers. Somnia is offline-first — no account, no analytics — and localized into 10 languages with 15 bundled fonts.</p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href={releaseApk}>Download APK</a>
+          <a class="btn btn-ghost" href={repo} target="_blank" rel="noopener">GitHub repository</a>
+          <a class="btn btn-ghost" href={base + "docs/"}>Read the docs</a>
+        </div>
+        <p class="hero-note">Android 7.0 or newer · MIT License · If Android warns about unknown sources, allow your file manager to install apps — that is the only prompt.</p>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
