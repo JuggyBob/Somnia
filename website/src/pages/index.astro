@@ -3,9 +3,9 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import HeroPhones from "../components/HeroPhones";
 import Gallery from "../components/Gallery";
 import Counter from "../components/Counter";
+import { releaseApk, releaseTag, releaseVersion } from "../data/release";
 
 const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
-const releaseApk = "https://github.com/JuggyBob/Somnia/releases/download/v1.1.0/somnia-1.1.0.apk";
 const repo = "https://github.com/JuggyBob/Somnia";
 ---
 <BaseLayout
@@ -16,7 +16,7 @@ const repo = "https://github.com/JuggyBob/Somnia";
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="reveal">
-        <span class="eyebrow"><span class="dot"></span> Kotlin · Version 1.1.0 · Android 7.0+</span>
+        <span class="eyebrow"><span class="dot"></span> Kotlin · {releaseVersion ? `Version ${releaseVersion} · ` : ""}Android 7.0+</span>
         <h1>Layer rain, firelight and tone. <span class="grad">Mix your own quiet.</span></h1>
         <p class="hero-sub">
           Somnia is an offline Android sound mixer built with Kotlin and Jetpack Compose.
@@ -25,7 +25,7 @@ const repo = "https://github.com/JuggyBob/Somnia";
           device — with no user accounts and no analytics.
         </p>
         <div class="hero-ctas">
-          <a class="btn btn-primary" href={releaseApk}>Download 1.1.0</a>
+          <a class="btn btn-primary" href={releaseApk}>{releaseVersion ? `Download ${releaseVersion}` : "Download"}</a>
           <a class="btn btn-ghost" href={base + "#sounds"}>Explore the sounds</a>
         </div>
         <p class="hero-note">Free APK from GitHub Releases. Written in Kotlin — see the tech stack below.</p>
@@ -163,8 +163,8 @@ const repo = "https://github.com/JuggyBob/Somnia";
     <div class="wrap">
       <div class="section-head reveal">
         <span class="kicker">Screenshots</span>
-        <h2>Real screens,<br />straight from 1.1.0.</h2>
-        <p>Captured from v1.1.0 on an emulator. Drag, swipe, or use the buttons — every screen is here.</p>
+        <h2>Real screens,<br />straight from {releaseVersion || "the latest release"}.</h2>
+        <p>Captured from {releaseTag || "the latest release"} on an emulator. Drag, swipe, or use the buttons — every screen is here.</p>
       </div>
       <Gallery base={base} client:visible />
     </div>
@@ -229,7 +229,7 @@ const repo = "https://github.com/JuggyBob/Somnia";
     <div class="wrap">
       <div class="download-card reveal">
         <span class="kicker">Somnia</span>
-        <h2>Get 1.1.0</h2>
+        <h2>{releaseVersion ? `Get ${releaseVersion}` : "Get Somnia"}</h2>
         <p>Download the APK from GitHub Releases and mix your first layers. Somnia is offline-first — no account, no analytics — and localized into 10 languages with 15 bundled fonts.</p>
         <div class="hero-ctas">
           <a class="btn btn-primary" href={releaseApk}>Download APK</a>
