@@ -23,22 +23,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -54,6 +58,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,6 +78,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -80,14 +86,21 @@ import com.example.model.FocusConfig
 import com.example.model.FocusPhase
 import com.example.model.FocusTimerState
 import com.example.model.MixPreset
+import com.example.model.SleepStage
 import com.example.model.SleepTimerState
+import com.example.model.StageTransitionTarget
+import com.example.model.StagedSleepConfig
 import com.example.model.TimerMode
 import com.example.model.localizedName
+import com.example.model.localizedSummaryText
 import com.example.ui.components.formatDurationMmSs
+import com.example.ui.components.formatHz
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalExpressiveAnimations
 
 private val QuickTimerPresetsMinutes = listOf(15, 30, 45, 60, 90)
+private val StagedStage1OptionsMinutes = listOf(15, 20, 30, 45)
+private val StagedStage2OptionsMinutes = listOf(0, 30, 60, 120) // 0 = continuous
 private val FocusDurationsMinutes = listOf(15, 25, 45, 50)
 private val BreakDurationsMinutes = listOf(5, 10, 15)
 private val FocusCycleOptions = listOf(2, 4, 6, 0) // 0 = continuous
@@ -99,6 +112,7 @@ fun SleepTimerSheet(
     focusState: FocusTimerState,
     availablePresets: List<MixPreset>,
     onStartOrUpdateTimer: (minutes: Int) -> Unit,
+    onStartStagedSchedule: (config: StagedSleepConfig, stage2Label: String) -> Unit = { _, _ -> },
     onCancelTimer: () -> Unit,
     onStartFocusTimer: (FocusConfig) -> Unit,
     onCancelFocusTimer: () -> Unit,
@@ -154,43 +168,63 @@ fun SleepTimerSheet(
                     selected = selectedMode == TimerMode.SLEEP,
                     onClick = { selectedMode = TimerMode.SLEEP },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    icon = {
-                        SegmentedButtonDefaults.Icon(active = selectedMode == TimerMode.SLEEP) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bedtime,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    },
+                    icon = {},
                     modifier = Modifier.testTag("timer_mode_sleep")
                 ) {
-                    Text(stringResource(R.string.timer_mode_sleep))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selectedMode == TimerMode.SLEEP) {
+                                Icons.Rounded.Check
+                            } else {
+                                Icons.Rounded.Bedtime
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.timer_mode_sleep),
+                            maxLines = 1
+                        )
+                    }
                 }
                 SegmentedButton(
                     selected = selectedMode == TimerMode.FOCUS,
                     onClick = { selectedMode = TimerMode.FOCUS },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    icon = {
-                        SegmentedButtonDefaults.Icon(active = selectedMode == TimerMode.FOCUS) {
-                            Icon(
-                                imageVector = Icons.Rounded.Timer,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    },
+                    icon = {},
                     modifier = Modifier.testTag("timer_mode_focus")
                 ) {
-                    Text(stringResource(R.string.timer_mode_focus))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selectedMode == TimerMode.FOCUS) {
+                                Icons.Rounded.Check
+                            } else {
+                                Icons.Rounded.Timer
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.timer_mode_focus),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
             if (selectedMode == TimerMode.SLEEP) {
                 SleepTimerTabContent(
                     timerState = timerState,
+                    availablePresets = availablePresets,
                     expressive = expressive,
                     onStartOrUpdateTimer = onStartOrUpdateTimer,
+                    onStartStagedSchedule = onStartStagedSchedule,
                     onCancelTimer = onCancelTimer,
                     onDismiss = onDismiss
                 )
@@ -211,11 +245,23 @@ fun SleepTimerSheet(
 @Composable
 private fun SleepTimerTabContent(
     timerState: SleepTimerState,
+    availablePresets: List<MixPreset>,
     expressive: Boolean,
     onStartOrUpdateTimer: (minutes: Int) -> Unit,
+    onStartStagedSchedule: (config: StagedSleepConfig, stage2Label: String) -> Unit,
     onCancelTimer: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var stagedEnabled by remember(timerState.isStaged) { mutableStateOf(timerState.isStaged) }
+    var stage1Minutes by remember { mutableIntStateOf(20) }
+    var stage2Minutes by remember { mutableIntStateOf(60) }
+    var targetType by remember { mutableStateOf(StageTransitionTarget.BINAURAL_SHIFT) }
+    var stage2PresetId by remember(availablePresets) {
+        mutableStateOf(availablePresets.firstOrNull()?.id)
+    }
+    var binauralLeftHz by remember { mutableIntStateOf(160) }
+    var binauralBeatTenths by remember { mutableIntStateOf(25) } // 2.5 Hz Delta default
+
     var selectedMinutes by remember(timerState.isActive) {
         mutableStateOf(
             if (timerState.isActive && timerState.remainingMs > 0L) {
@@ -245,151 +291,720 @@ private fun SleepTimerTabContent(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (timerState.isStaged) {
+                        val isStage2 = timerState.currentStage == SleepStage.STAGE_2
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (isStage2) R.string.timer_staged_stage2_active
+                                        else R.string.timer_staged_stage1_active
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                timerState.stage2Label?.takeIf { it.isNotBlank() }?.let { label ->
+                                    Text(
+                                        text = if (isStage2) label else stringResource(R.string.timer_staged_then_format, label),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val rightClock = if (isStage2 && timerState.totalDurationMs == 0L) {
+                                "∞"
+                            } else {
+                                formatDurationMmSs(timerState.stageRemainingMs.takeIf { it > 0L } ?: timerState.remainingMs)
+                            }
+                            Text(
+                                text = rightClock,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.testTag("timer_remaining_text")
+                            )
+                        }
+                        val stageProgress = if (isStage2 && timerState.totalDurationMs == 0L) {
+                            1f
+                        } else if (timerState.stageTotalMs > 0L) {
+                            (timerState.stageRemainingMs.toFloat() / timerState.stageTotalMs.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        LinearProgressIndicator(
+                            progress = { stageProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (timerState.isFadingOut) R.string.timer_fading_out else R.string.timer_time_remaining
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = formatDurationMmSs(timerState.remainingMs),
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFamily = JetBrainsMonoFamily
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.testTag("timer_remaining_text")
+                            )
+                        }
+                        val progress = if (timerState.totalDurationMs > 0L) {
+                            (timerState.remainingMs.toFloat() / timerState.totalDurationMs.toFloat())
+                                .coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // Staged Sleep Schedule toggle card
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = if (stagedEnabled) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (stagedEnabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 56.dp)
+                .clickable { stagedEnabled = !stagedEnabled }
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = if (stagedEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Layers,
+                        contentDescription = null,
+                        tint = if (stagedEnabled) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = stringResource(R.string.timer_staged_toggle_title),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = stringResource(R.string.timer_staged_toggle_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = stagedEnabled,
+                onCheckedChange = { stagedEnabled = it },
+                modifier = Modifier.testTag("sleep_staged_switch")
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(16.dp))
+
+    if (!stagedEnabled) {
+        TimerPresetGrid(
+            selectedMinutes = parsedMinutes,
+            expressive = expressive,
+            onSelectPreset = { mins ->
+                selectedMinutes = mins
+                customInput = mins.toString()
+            }
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            FilledTonalIconButton(
+                onClick = {
+                    val next = ((parsedMinutes ?: selectedMinutes) - 5).coerceAtLeast(1)
+                    selectedMinutes = next
+                    customInput = next.toString()
+                },
+                modifier = Modifier.testTag("timer_minus_button")
+            ) {
+                Icon(
+                    Icons.Rounded.Remove,
+                    contentDescription = stringResource(R.string.timer_decrease_5_min)
+                )
+            }
+
+            OutlinedTextField(
+                value = customInput,
+                onValueChange = { raw ->
+                    if (raw.length <= 3 && raw.all { it.isDigit() }) {
+                        customInput = raw
+                        raw.toIntOrNull()?.let { if (it in 1..480) selectedMinutes = it }
+                    }
+                },
+                label = { Text(stringResource(R.string.timer_custom_label)) },
+                isError = customInput.isNotEmpty() && !isValid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("timer_custom_input")
+            )
+
+            FilledTonalIconButton(
+                onClick = {
+                    val next = ((parsedMinutes ?: selectedMinutes) + 5).coerceAtMost(480)
+                    selectedMinutes = next
+                    customInput = next.toString()
+                },
+                modifier = Modifier.testTag("timer_plus_button")
+            ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.timer_increase_5_min)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = stringResource(R.string.timer_fade_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (timerState.isActive) {
+                OutlinedButton(
+                    onClick = {
+                        onCancelTimer()
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("timer_cancel_button")
+                ) {
+                    Text(stringResource(R.string.timer_cancel))
+                }
+            }
+            Button(
+                onClick = {
+                    val mins = parsedMinutes ?: return@Button
+                    onStartOrUpdateTimer(mins)
+                    onDismiss()
+                },
+                enabled = isValid,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("timer_confirm_button")
+            ) {
+                Text(
+                    if (timerState.isActive) {
+                        stringResource(R.string.timer_update)
+                    } else {
+                        stringResource(R.string.timer_start)
+                    }
+                )
+            }
+        }
+    } else {
+        val beatHz = binauralBeatTenths / 10f
+        val selectedPreset = availablePresets.firstOrNull { it.id == stage2PresetId }
+        val stage2Label = if (targetType == StageTransitionTarget.BINAURAL_SHIFT) {
+            stringResource(R.string.timer_staged_binaural_label, formatHz(beatHz))
+        } else {
+            selectedPreset?.localizedName() ?: stringResource(R.string.timer_staged_target_preset)
+        }
+        val minUnit = stringResource(R.string.timer_preset_min_unit)
+        val holdLabel = stringResource(R.string.timer_staged_hold_until_stopped)
+
+        // Stage 1 card
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    StageStepBadge(number = "1", isPrimary = true)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.timer_staged_stage1_label),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = stringResource(R.string.timer_staged_stage1_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.timer_preset_chip_label, stage1Minutes, minUnit),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                FocusMinuteTileGrid(
+                    options = StagedStage1OptionsMinutes,
+                    selectedMinutes = stage1Minutes,
+                    expressive = expressive,
+                    testTagPrefix = "staged_s1_",
+                    onSelect = { stage1Minutes = it }
+                )
+            }
+        }
+
+        // Visual timeline connector showing the exact automatic transition
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDownward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.timer_staged_after_format, stage1Minutes, stage2Label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Stage 2 card
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    StageStepBadge(number = "2", isPrimary = false)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.timer_staged_stage2_duration_label),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = stage2Label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = if (stage2Minutes == 0) {
+                                "∞ $holdLabel"
+                            } else {
+                                stringResource(R.string.timer_preset_chip_label, stage2Minutes, minUnit)
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Transition target choice cards (visually distinct from the top Sleep/Focus tab switcher)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    StagedActionChoiceTile(
+                        icon = Icons.Rounded.Headphones,
+                        label = stringResource(R.string.timer_staged_target_binaural),
+                        selected = targetType == StageTransitionTarget.BINAURAL_SHIFT,
+                        expressive = expressive,
+                        onClick = { targetType = StageTransitionTarget.BINAURAL_SHIFT },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("staged_target_binaural")
+                    )
+                    StagedActionChoiceTile(
+                        icon = Icons.Rounded.GraphicEq,
+                        label = stringResource(R.string.timer_staged_target_preset),
+                        selected = targetType == StageTransitionTarget.PRESET,
+                        expressive = expressive,
+                        onClick = { targetType = StageTransitionTarget.PRESET },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("staged_target_preset")
+                    )
+                }
+
+                if (targetType == StageTransitionTarget.BINAURAL_SHIFT) {
+                    val quickWaves = listOf(
+                        Triple(
+                            25,
+                            stringResource(R.string.timer_staged_wave_delta_name),
+                            stringResource(R.string.timer_staged_wave_delta_hint)
+                        ),
+                        Triple(
+                            55,
+                            stringResource(R.string.timer_staged_wave_theta_name),
+                            stringResource(R.string.timer_staged_wave_theta_hint)
+                        ),
+                        Triple(
+                            100,
+                            stringResource(R.string.timer_staged_wave_alpha_name),
+                            stringResource(R.string.timer_staged_wave_alpha_hint)
+                        )
+                    )
+                    val fontScale = LocalDensity.current.fontScale
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val singleRowFits = maxWidth >= 250.dp && fontScale <= 1.3f
+                        if (singleRowFits) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                quickWaves.forEach { (tenths, name, hint) ->
+                                    StagedWavePresetCard(
+                                        name = name,
+                                        hzText = "${formatHz(tenths / 10f)} Hz",
+                                        hint = hint,
+                                        selected = binauralBeatTenths == tenths,
+                                        expressive = expressive,
+                                        onClick = { binauralBeatTenths = tenths },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                quickWaves.forEach { (tenths, name, hint) ->
+                                    StagedWavePresetCard(
+                                        name = name,
+                                        hzText = "${formatHz(tenths / 10f)} Hz",
+                                        hint = hint,
+                                        selected = binauralBeatTenths == tenths,
+                                        expressive = expressive,
+                                        onClick = { binauralBeatTenths = tenths },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Fine-tune beat bar
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.timer_staged_beat_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${formatHz(beatHz)} Hz",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.timer_staged_carriers_format,
+                                            binauralLeftHz.toFloat().let(::formatHz),
+                                            (binauralLeftHz + beatHz).let(::formatHz)
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilledTonalIconButton(
+                                    onClick = { binauralBeatTenths = (binauralBeatTenths - 5).coerceAtLeast(10) }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Remove,
+                                        contentDescription = stringResource(R.string.timer_staged_beat_decrease),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { binauralBeatTenths = (binauralBeatTenths + 5).coerceAtMost(300) }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = stringResource(R.string.timer_staged_beat_increase),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        PresetSelectorRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            label = stringResource(R.string.timer_staged_stage2_preset_label),
+                            selectedPresetId = stage2PresetId,
+                            presets = availablePresets,
+                            allowKeepCurrent = false,
+                            onSelect = { chosen ->
+                                if (chosen != null) stage2PresetId = chosen
+                            }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = stringResource(
-                                if (timerState.isFadingOut) R.string.timer_fading_out else R.string.timer_time_remaining
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            text = stringResource(R.string.timer_staged_stage2_end_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = formatDurationMmSs(timerState.remainingMs),
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontFamily = JetBrainsMonoFamily
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.testTag("timer_remaining_text")
+                            text = if (stage2Minutes == 0) {
+                                stringResource(R.string.timer_staged_hold_desc)
+                            } else {
+                                stringResource(R.string.timer_fade_note)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    val progress = if (timerState.totalDurationMs > 0L) {
-                        (timerState.remainingMs.toFloat() / timerState.totalDurationMs.toFloat())
-                            .coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    LinearProgressIndicator(
-                        progress = { progress },
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
-                    )
+                    ) {
+                        StagedStage2OptionsMinutes.forEach { mins ->
+                            val selected = stage2Minutes == mins
+                            TimerPresetTileFrame(
+                                selected = selected,
+                                expressive = expressive,
+                                accessibilityText = if (mins == 0) holdLabel else "$mins $minUnit",
+                                onClick = { stage2Minutes = mins },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("staged_s2_$mins")
+                            ) { contentColor ->
+                                if (mins == 0) {
+                                    Text(
+                                        text = "∞",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = contentColor,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = holdLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Text(
+                                        text = mins.toString(),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = contentColor,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = minUnit,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
 
-    Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
-    TimerPresetGrid(
-        selectedMinutes = parsedMinutes,
-        expressive = expressive,
-        onSelectPreset = { mins ->
-            selectedMinutes = mins
-            customInput = mins.toString()
-        }
-    )
-
-    Spacer(modifier = Modifier.height(16.dp))
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        FilledTonalIconButton(
-            onClick = {
-                val next = ((parsedMinutes ?: selectedMinutes) - 5).coerceAtLeast(1)
-                selectedMinutes = next
-                customInput = next.toString()
-            },
-            modifier = Modifier.testTag("timer_minus_button")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(
-                Icons.Rounded.Remove,
-                contentDescription = stringResource(R.string.timer_decrease_5_min)
-            )
-        }
-
-        OutlinedTextField(
-            value = customInput,
-            onValueChange = { raw ->
-                if (raw.length <= 3 && raw.all { it.isDigit() }) {
-                    customInput = raw
-                    raw.toIntOrNull()?.let { if (it in 1..480) selectedMinutes = it }
+            if (timerState.isActive) {
+                OutlinedButton(
+                    onClick = {
+                        onCancelTimer()
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("timer_cancel_button")
+                ) {
+                    Text(stringResource(R.string.timer_cancel))
                 }
-            },
-            label = { Text(stringResource(R.string.timer_custom_label)) },
-            isError = customInput.isNotEmpty() && !isValid,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier
-                .weight(1f)
-                .testTag("timer_custom_input")
-        )
-
-        FilledTonalIconButton(
-            onClick = {
-                val next = ((parsedMinutes ?: selectedMinutes) + 5).coerceAtMost(480)
-                selectedMinutes = next
-                customInput = next.toString()
-            },
-            modifier = Modifier.testTag("timer_plus_button")
-        ) {
-            Icon(
-                Icons.Rounded.Add,
-                contentDescription = stringResource(R.string.timer_increase_5_min)
-            )
-        }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    Text(
-        text = stringResource(R.string.timer_fade_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-
-    Spacer(modifier = Modifier.height(20.dp))
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        if (timerState.isActive) {
-            OutlinedButton(
+            }
+            Button(
                 onClick = {
-                    onCancelTimer()
+                    val config = StagedSleepConfig(
+                        stage1Minutes = stage1Minutes,
+                        stage2Minutes = stage2Minutes,
+                        targetType = targetType,
+                        stage2PresetId = if (targetType == StageTransitionTarget.PRESET) stage2PresetId else null,
+                        stage2BinauralLeftHz = binauralLeftHz.toFloat(),
+                        stage2BinauralRightHz = binauralLeftHz.toFloat() + beatHz
+                    )
+                    onStartStagedSchedule(config, stage2Label)
                     onDismiss()
                 },
+                enabled = targetType == StageTransitionTarget.BINAURAL_SHIFT || stage2PresetId != null,
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("timer_cancel_button")
+                    .testTag("timer_staged_confirm_button")
             ) {
-                Text(stringResource(R.string.timer_cancel))
+                Text(stringResource(R.string.timer_staged_start))
             }
-        }
-        Button(
-            onClick = {
-                val mins = parsedMinutes ?: return@Button
-                onStartOrUpdateTimer(mins)
-                onDismiss()
-            },
-            enabled = isValid,
-            modifier = Modifier
-                .weight(1f)
-                .testTag("timer_confirm_button")
-        ) {
-            Text(
-                if (timerState.isActive) {
-                    stringResource(R.string.timer_update)
-                } else {
-                    stringResource(R.string.timer_start)
-                }
-            )
         }
     }
 }
@@ -848,142 +1463,393 @@ private fun FocusCycleTileGrid(
 }
 
 @Composable
+private fun StageStepBadge(
+    number: String,
+    isPrimary: Boolean
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (isPrimary) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        modifier = Modifier.size(26.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = number,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = if (isPrimary) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StagedActionChoiceTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    expressive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(durationMillis = if (expressive) 180 else 0),
+        label = "stagedActionTileColor"
+    )
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                this.selected = selected
+                contentDescription = label
+            }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Rounded.Check else icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun StagedWavePresetCard(
+    name: String,
+    hzText: String,
+    hint: String,
+    selected: Boolean,
+    expressive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(durationMillis = if (expressive) 180 else 0),
+        label = "stagedWaveColor"
+    )
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        modifier = modifier
+            .defaultMinSize(minHeight = 70.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                this.selected = selected
+                contentDescription = "$name $hzText $hint"
+            }
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = hzText,
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                color = if (selected) contentColor else MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) {
+                    contentColor.copy(alpha = 0.85f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun PresetSelectorRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     selectedPresetId: String?,
     presets: List<MixPreset>,
+    allowKeepCurrent: Boolean = true,
     onSelect: (String?) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var pickerOpen by remember { mutableStateOf(false) }
     val selectedPreset = presets.firstOrNull { it.id == selectedPresetId }
     val currentText = selectedPreset?.localizedName() ?: stringResource(R.string.focus_keep_current_mix)
+    val summaryText = selectedPreset?.localizedSummaryText()
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clickable { pickerOpen = true }
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selectedPresetId != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp)
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = currentText,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = if (selectedPresetId != null) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!summaryText.isNullOrBlank()) {
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(100.dp),
+            color = if (selectedPresetId != null) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.UnfoldMore,
+                contentDescription = null,
+                tint = if (selectedPresetId != null) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier
+                    .padding(6.dp)
+                    .size(18.dp)
+            )
+        }
+    }
+
+    if (pickerOpen) {
+        AlertDialog(
+            onDismissRequest = { pickerOpen = false },
+            title = {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (allowKeepCurrent) {
+                        PresetPickerOptionRow(
+                            title = stringResource(R.string.focus_keep_current_mix),
+                            subtitle = null,
+                            selected = selectedPresetId == null,
+                            onClick = {
+                                pickerOpen = false
+                                onSelect(null)
+                            }
+                        )
+                    }
+                    presets.forEach { preset ->
+                        val isSelected = selectedPresetId == preset.id
+                        PresetPickerOptionRow(
+                            title = preset.localizedName(),
+                            subtitle = preset.localizedSummaryText(),
+                            selected = isSelected,
+                            onClick = {
+                                pickerOpen = false
+                                onSelect(preset.id)
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickerOpen = false }) {
+                    Text(stringResource(R.string.presets_cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PresetPickerOptionRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            }
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
-            .clickable { expanded = true }
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.RadioButton, onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.width(10.dp))
-        Box {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = if (selectedPresetId != null) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selectedPresetId != null) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                    }
-                )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
-                ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = currentText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selectedPresetId != null) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 156.dp)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowDropDown,
-                        contentDescription = null,
-                        tint = if (selectedPresetId != null) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(18.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = stringResource(R.string.focus_keep_current_mix),
-                            fontWeight = if (selectedPresetId == null) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    },
-                    trailingIcon = if (selectedPresetId == null) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    } else null,
-                    onClick = {
-                        expanded = false
-                        onSelect(null)
-                    }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
                 )
-                presets.forEach { preset ->
-                    val isSelected = selectedPresetId == preset.id
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = preset.localizedName(),
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        } else null,
-                        onClick = {
-                            expanded = false
-                            onSelect(preset.id)
-                        }
-                    )
-                }
             }
         }
     }

@@ -393,7 +393,9 @@ data class SoundLayer(
     val isMuted: Boolean = false,
     val binaural: BinauralSettings = BinauralSettings(),
     val ambient: AmbientParameters = defaultAmbientParameters(type),
-    val localTrack: LocalAudioTrack? = null
+    val localTrack: LocalAudioTrack? = null,
+    val pan: Float = 0f,
+    val breathSync: Boolean = false
 )
 
 fun SoundLayer.localizedName(context: Context): String {
@@ -524,11 +526,35 @@ fun MixPreset.localizedSummaryText(context: Context): String {
 fun MixPreset.localizedSummaryText(): String =
     localizedSummaryText(LocalContext.current)
 
+enum class SleepStage {
+    STAGE_1,
+    STAGE_2
+}
+
+enum class StageTransitionTarget {
+    PRESET,
+    BINAURAL_SHIFT
+}
+
+data class StagedSleepConfig(
+    val stage1Minutes: Int = 20,
+    val stage2Minutes: Int = 60, // 0 = continue playing Stage 2 until stopped
+    val targetType: StageTransitionTarget = StageTransitionTarget.BINAURAL_SHIFT,
+    val stage2PresetId: String? = null,
+    val stage2BinauralLeftHz: Float = 160f,
+    val stage2BinauralRightHz: Float = 162.5f
+)
+
 data class SleepTimerState(
     val isActive: Boolean = false,
     val totalDurationMs: Long = 0L,
     val remainingMs: Long = 0L,
-    val isFadingOut: Boolean = false
+    val isFadingOut: Boolean = false,
+    val isStaged: Boolean = false,
+    val currentStage: SleepStage = SleepStage.STAGE_1,
+    val stageRemainingMs: Long = 0L,
+    val stageTotalMs: Long = 0L,
+    val stage2Label: String? = null
 )
 
 enum class TimerMode {
@@ -572,3 +598,40 @@ enum class LocalAudioSortOrder {
     RECENT_FIRST,
     OLDEST_FIRST
 }
+
+enum class SessionInsightType {
+    SLEEP,
+    FOCUS
+}
+
+data class SessionInsightItem(
+    val id: String,
+    val type: SessionInsightType,
+    val startedAtEpochMs: Long,
+    val durationMinutes: Int,
+    val mixLabel: String,
+    val completedFully: Boolean
+)
+
+data class DailyInsightPoint(
+    val dayEpochDay: Long,
+    val sleepMinutes: Int,
+    val focusMinutes: Int
+)
+
+data class MixUsageSummary(
+    val mixLabel: String,
+    val totalMinutes: Int,
+    val sessionCount: Int
+)
+
+data class SleepFocusInsightsSummary(
+    val weeklyTotalMinutes: Int = 0,
+    val weeklySleepMinutes: Int = 0,
+    val weeklyFocusMinutes: Int = 0,
+    val totalSessionsCount: Int = 0,
+    val currentStreakDays: Int = 0,
+    val dailyPoints: List<DailyInsightPoint> = emptyList(),
+    val topMixes: List<MixUsageSummary> = emptyList(),
+    val recentSessions: List<SessionInsightItem> = emptyList()
+)

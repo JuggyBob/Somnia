@@ -49,6 +49,7 @@ import com.example.ui.components.SettingsToggleRow
 import kotlin.math.roundToInt
 
 private val FadeDurationOptions = listOf(2, 3, 5, 10)
+private val CrossfadeDurationOptions = listOf(1, 2, 3, 5)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,12 +57,15 @@ fun AudioSettingsScreen(
     settings: AppSettings,
     onBack: () -> Unit,
     onFadeDurationChange: (Int) -> Unit,
+    onSmoothCrossfadeEnabledChange: (Boolean) -> Unit = {},
+    onCrossfadeSecondsChange: (Int) -> Unit = {},
     onResumeAfterInterruptionChange: (Boolean) -> Unit,
     onMasterWarmthChange: (Float) -> Unit,
     onOrganicDriftChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showFadeDialog by remember { mutableStateOf(false) }
+    var showCrossfadeDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -108,6 +112,30 @@ fun AudioSettingsScreen(
                         onClick = { showFadeDialog = true },
                         testTag = "settings_fade_duration_row"
                     )
+                }
+
+                item(key = "smooth_crossfade") {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.settings_smooth_crossfade),
+                        subtitle = stringResource(R.string.settings_smooth_crossfade_desc),
+                        checked = settings.smoothCrossfadeEnabled,
+                        onCheckedChange = onSmoothCrossfadeEnabledChange,
+                        testTag = "switch_smooth_crossfade"
+                    )
+                }
+
+                if (settings.smoothCrossfadeEnabled) {
+                    item(key = "crossfade_duration") {
+                        SettingsActionRow(
+                            title = stringResource(R.string.settings_crossfade_duration),
+                            valueSummary = stringResource(
+                                R.string.settings_fade_seconds_short,
+                                settings.crossfadeSeconds
+                            ),
+                            onClick = { showCrossfadeDialog = true },
+                            testTag = "settings_crossfade_duration_row"
+                        )
+                    }
                 }
 
                 item(key = "resume_interruption") {
@@ -203,6 +231,50 @@ fun AudioSettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showFadeDialog = false }) {
+                    Text(stringResource(R.string.presets_cancel))
+                }
+            }
+        )
+    }
+
+    if (showCrossfadeDialog) {
+        AlertDialog(
+            onDismissRequest = { showCrossfadeDialog = false },
+            title = { Text(stringResource(R.string.settings_crossfade_duration)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    CrossfadeDurationOptions.forEach { secs ->
+                        val selected = settings.crossfadeSeconds == secs
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showCrossfadeDialog = false
+                                    onCrossfadeSecondsChange(secs)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                                .testTag("crossfade_duration_$secs")
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    showCrossfadeDialog = false
+                                    onCrossfadeSecondsChange(secs)
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = pluralStringResource(R.plurals.settings_seconds_plural, secs, secs),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCrossfadeDialog = false }) {
                     Text(stringResource(R.string.presets_cancel))
                 }
             }

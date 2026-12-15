@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -55,6 +58,7 @@ import com.example.ui.components.LabeledSliderControl
 import com.example.ui.components.formatDurationMmSs
 import com.example.ui.components.soundTypeIcon
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +69,8 @@ fun LayerDetailSheet(
     lastSavedBinauralPresetId: String? = null,
     binauralFeedbackMessage: String? = null,
     onVolumeChange: (Float) -> Unit,
+    onPanChange: (Float) -> Unit = {},
+    onToggleBreathSync: (Boolean) -> Unit = {},
     onToggleMute: () -> Unit,
     onUpdateBinaural: (BinauralSettings) -> Unit,
     onUpdateAmbient: (AmbientParameters) -> Unit,
@@ -185,6 +191,105 @@ fun LayerDetailSheet(
                     onValueChange = onVolumeChange,
                     testTag = "detail_volume_slider"
                 )
+            }
+
+            if (layer.type == SoundType.BINAURAL_BEATS) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.layer_pan_binaural_locked),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                val panValue = layer.pan.coerceIn(-1f, 1f)
+                val panPercent = (abs(panValue) * 100f).roundToInt()
+                val panText = when {
+                    abs(panValue) < 0.04f -> stringResource(R.string.layer_pan_center)
+                    panValue < 0f -> stringResource(R.string.layer_pan_left_short, panPercent)
+                    else -> stringResource(R.string.layer_pan_right_short, panPercent)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    LabeledSliderControl(
+                        label = stringResource(R.string.layer_pan_title),
+                        valueText = panText,
+                        value = panValue,
+                        valueRange = -1f..1f,
+                        onValueChange = onPanChange,
+                        testTag = "detail_pan_slider"
+                    )
+                    if (abs(panValue) >= 0.04f) {
+                        Row(
+                            horizontalArrangement = Arrangement.End,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = { onPanChange(0f) },
+                                modifier = Modifier.testTag("detail_pan_reset_button")
+                            ) {
+                                Text(stringResource(R.string.layer_pan_reset_center))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleBreathSync(!layer.breathSync) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Spa,
+                        contentDescription = null,
+                        tint = if (layer.breathSync) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.layer_breath_sync_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.layer_breath_sync_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = layer.breathSync,
+                        onCheckedChange = onToggleBreathSync,
+                        modifier = Modifier.testTag("detail_breath_sync_switch")
+                    )
+                }
             }
 
             HorizontalDivider()

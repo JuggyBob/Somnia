@@ -92,6 +92,12 @@ enum class AppFont(
     WORK_SANS("Work Sans", "Crisp Sans", R.string.font_style_crisp_sans, R.font.work_sans)
 }
 
+enum class NightClockTint {
+    AMBER,
+    RED,
+    SAGE
+}
+
 data class AppSettings(
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -101,6 +107,8 @@ data class AppSettings(
     val expressiveAnimations: Boolean = true,
     val defaultTimerMinutes: Int = 0,
     val fadeDurationSeconds: Int = 3,
+    val smoothCrossfadeEnabled: Boolean = true,
+    val crossfadeSeconds: Int = 2,
     val pauseOnHeadphonesDisconnected: Boolean = true,
     val resumeAfterInterruption: Boolean = true,
     val autoCheckUpdates: Boolean = true,
@@ -112,6 +120,12 @@ data class AppSettings(
     val bedtimeMinute: Int = 30,
     val bedtimeFadeInSeconds: Int = 30,
     val bedtimePresetId: String? = null,
+    val sunriseAlarmEnabled: Boolean = false,
+    val sunriseHour: Int = 7,
+    val sunriseMinute: Int = 0,
+    val sunriseFadeInSeconds: Int = 120,
+    val sunrisePresetId: String? = null,
+    val nightClockTint: NightClockTint = NightClockTint.AMBER,
     val favoriteSoundTypes: Set<SoundType> = emptySet()
 ) {
     val effectiveAccentArgb: Long

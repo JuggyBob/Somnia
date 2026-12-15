@@ -15,6 +15,7 @@ import com.example.model.AccentOption
 import com.example.model.AppFont
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
+import com.example.model.NightClockTint
 import com.example.model.ThemeMode
 import com.example.model.UiText
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -187,6 +188,34 @@ class SettingsViewModel(
 
     fun setBedtimePresetId(presetId: String?) {
         viewModelScope.launch { repository.setBedtimePresetId(presetId) }
+    }
+
+    fun setSmoothCrossfadeEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setSmoothCrossfadeEnabled(enabled) }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        viewModelScope.launch { repository.setCrossfadeSeconds(seconds) }
+    }
+
+    fun setSunriseAlarmEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setSunriseAlarmEnabled(enabled) }
+    }
+
+    fun setSunriseTime(hour: Int, minute: Int) {
+        viewModelScope.launch { repository.setSunriseTime(hour, minute) }
+    }
+
+    fun setSunriseFadeInSeconds(seconds: Int) {
+        viewModelScope.launch { repository.setSunriseFadeInSeconds(seconds) }
+    }
+
+    fun setSunrisePresetId(presetId: String?) {
+        viewModelScope.launch { repository.setSunrisePresetId(presetId) }
+    }
+
+    fun setNightClockTint(tint: NightClockTint) {
+        viewModelScope.launch { repository.setNightClockTint(tint) }
     }
 
     class Factory(

@@ -4,10 +4,12 @@ import android.app.Application
 import androidx.room.Room
 import com.example.audio.BedtimeScheduler
 import com.example.audio.SomniaAudioEngine
+import com.example.audio.SunriseScheduler
 import com.example.data.AppUpdateRepository
 import com.example.data.BinauralPresetRepository
 import com.example.data.LocalAudioBrowserRepository
 import com.example.data.PresetRepository
+import com.example.data.SessionHistoryRepository
 import com.example.data.SettingsRepository
 import com.example.data.SomniaDatabase
 import com.example.system.SomniaMixWidgetProvider
@@ -33,6 +35,9 @@ class SomniaApplication : Application() {
     lateinit var binauralPresetRepository: BinauralPresetRepository
         private set
 
+    lateinit var sessionHistoryRepository: SessionHistoryRepository
+        private set
+
     lateinit var localAudioBrowserRepository: LocalAudioBrowserRepository
         private set
 
@@ -49,16 +54,22 @@ class SomniaApplication : Application() {
             SomniaDatabase::class.java,
             "somnia.db"
         )
-            .addMigrations(SomniaDatabase.MIGRATION_1_2, SomniaDatabase.MIGRATION_2_3)
+            .addMigrations(
+                SomniaDatabase.MIGRATION_1_2,
+                SomniaDatabase.MIGRATION_2_3,
+                SomniaDatabase.MIGRATION_3_4
+            )
             .build()
         presetRepository = PresetRepository(database.presetDao())
         binauralPresetRepository = BinauralPresetRepository(database.binauralPresetDao())
+        sessionHistoryRepository = SessionHistoryRepository(database.sessionHistoryDao())
         localAudioBrowserRepository = LocalAudioBrowserRepository(this)
         audioEngine = SomniaAudioEngine(
             context = this,
             settingsRepository = settingsRepository,
             presetRepository = presetRepository,
-            localAudioBrowserRepository = localAudioBrowserRepository
+            localAudioBrowserRepository = localAudioBrowserRepository,
+            sessionHistoryRepository = sessionHistoryRepository
         )
 
         appScope.launch {
@@ -70,6 +81,19 @@ class SomniaApplication : Application() {
                         enabled = s.bedtimeReminderEnabled,
                         hour = s.bedtimeHour,
                         minute = s.bedtimeMinute
+                    )
+                }
+        }
+
+        appScope.launch {
+            settingsRepository.settingsFlow
+                .distinctUntilChangedBy { Triple(it.sunriseAlarmEnabled, it.sunriseHour, it.sunriseMinute) }
+                .collect { s ->
+                    SunriseScheduler.syncSchedule(
+                        context = this@SomniaApplication,
+                        enabled = s.sunriseAlarmEnabled,
+                        hour = s.sunriseHour,
+                        minute = s.sunriseMinute
                     )
                 }
         }

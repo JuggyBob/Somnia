@@ -52,7 +52,9 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Spa
@@ -120,6 +122,8 @@ fun MixScreen(
     onOpenAddSound: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenBreathingGuide: () -> Unit,
+    onOpenInsights: () -> Unit = {},
+    onOpenNightClock: () -> Unit = {},
     onOpenToneSheet: () -> Unit,
     onOpenLayerDetails: (String) -> Unit,
     onLayerVolumeChange: (String, Float) -> Unit,
@@ -159,6 +163,15 @@ fun MixScreen(
                     }
                 }
                 IconButton(
+                    onClick = onOpenInsights,
+                    modifier = Modifier.testTag("insights_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Insights,
+                        contentDescription = stringResource(R.string.insights_title)
+                    )
+                }
+                IconButton(
                     onClick = onOpenBreathingGuide,
                     modifier = Modifier.testTag("breathing_guide_button")
                 ) {
@@ -188,22 +201,33 @@ fun MixScreen(
                     }
                 }
 
-                // Overflow menu for current mix actions
-                if (uiState.layers.isNotEmpty()) {
-                    Box {
-                        IconButton(
-                            onClick = { overflowExpanded = true },
-                            modifier = Modifier.testTag("mix_options_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = stringResource(R.string.mix_more_options)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = overflowExpanded,
-                            onDismissRequest = { overflowExpanded = false }
-                        ) {
+                // Overflow menu for current mix & nightstand actions
+                Box {
+                    IconButton(
+                        onClick = { overflowExpanded = true },
+                        modifier = Modifier.testTag("mix_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.mix_more_options)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.night_clock_title)) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.NightsStay, contentDescription = null)
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenNightClock()
+                            },
+                            modifier = Modifier.testTag("night_clock_menu_item")
+                        )
+                        if (uiState.layers.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.tone_sheet_title)) },
                                 leadingIcon = {
@@ -595,12 +619,13 @@ private fun SleepTimerPillButton(
     onClick: () -> Unit
 ) {
     val isFocus = focusState.isActive
+    val isStagedHold = !isFocus && timerState.isStaged && timerState.totalDurationMs == 0L
     val totalMs = if (isFocus) focusState.totalPhaseMs else timerState.totalDurationMs
     val remainingMs = if (isFocus) focusState.remainingMs else timerState.remainingMs
-    val rawProgress = if (totalMs > 0L) {
-        (1f - (remainingMs.toFloat() / totalMs.toFloat())).coerceIn(0f, 1f)
-    } else {
-        0f
+    val rawProgress = when {
+        isStagedHold -> 1f
+        totalMs > 0L -> (1f - (remainingMs.toFloat() / totalMs.toFloat())).coerceIn(0f, 1f)
+        else -> 0f
     }
 
     val animatedProgress = remember { Animatable(rawProgress) }
@@ -667,7 +692,11 @@ private fun SleepTimerPillButton(
     val snakePath = remember { Path() }
     val pathMeasure = remember { PathMeasure() }
 
-    val formattedTime = formatDurationMmSs(remainingMs)
+    val formattedTime = if (isStagedHold) {
+        stringResource(R.string.timer_staged_stage2_pill)
+    } else {
+        formatDurationMmSs(remainingMs)
+    }
     val accessibilityText = stringResource(R.string.timer_active_accessibility, formattedTime)
 
     Box(

@@ -4,6 +4,31 @@ All notable changes to Somnia will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-15
+
+### Added
+- Bedside Night Clock & AMOLED Dimmer: Fullscreen true-black (#000000) nightstand mode launched from the Mix top bar overflow menu, with auto-hiding controls, large clock, active sleep/stage countdown pill, quick play/pause, per-window brightness dimmer (restoring system brightness on exit), and persisted Amber, Red, and Sage tints.
+- Staged Sleep Schedules: Two-stage sleep progression (Stage 1 · Fall asleep → Stage 2 · Deep phase) supporting either an automatic Binaural shift (Delta 2.5 Hz, Theta 5.5 Hz, Alpha 10 Hz, or custom beat frequency) or Switch mix preset swap, followed by a timed fade-out (30, 60, or 120 min) or ∞ Hold until stopped.
+- Gentle Sunrise Wake-Up: Daily morning alarm via AlarmManager (with boot/time-change rescheduling), configurable in Settings → Playback with fade-in duration (30–300s), selectable wake-up soundscape, and an interactive Start fade-in notification.
+- Per-Layer Stereo Panning & Breath Sync: Per-layer left/right stereo panning (-1f..+1f) with smooth constant-power panning in procedural audio and stereo balancing in local audio (keeping Binaural Beats centered to preserve L/R separation), compact L/R card badges, and a per-layer Breath Sync toggle linked to the Breathing Guide orb.
+- Offline Sleep & Focus Insights: Local Room-backed session history (session_history, DB v3 → v4 migration) accessible from the Mix top bar, showing weekly sleep/focus totals, active streak, 7-day stacked bar chart, top soundscapes, recent sessions, and history clearing.
+- Smooth Preset Crossfades & Audio Ducking: Optional Smooth preset crossfade (1s, 2s, 3s, 5s) in Settings → Audio that smoothly dips and raises volume across preset transitions and Stage 2 switches without clicks.
+- 10-Language Localization: All new v1.2.0 strings and staged-schedule/accessibility labels translated across all 10 supported languages (en, de, es, fr, hi, it, ja, pt-BR, ru, zh-Hans).
+
+### Changed
+- Redesigned the staged sleep setup into a two-step timeline (Stage 1 card → After X min → ... connector pill → Stage 2 card) with clear step badges and live duration chips.
+- Replaced the truncated Stage 2 binaural chip row with full, multi-line Delta / Theta / Alpha wave cards (Deep rest, Dreaming, Calm drift) and a clean beat-frequency stepper bar.
+- Replaced the cramped corner dropdown in preset selector rows (for Stage 2 mix, Focus mix, and Break mix) with a full-width two-line row showing the selected preset's sound summary and a clean modal preset picker dialog.
+- Fixed vertical icon alignment on the Sleep / Focus segmented mode switcher.
+
+### Fixed
+- Crossfade & mix-edit race fix: Cancelled in-flight preset crossfades and reset crossfade gain whenever layers are directly edited, muted, panned, removed, randomized (Surprise me), or restored.
+- Staged Hold mode & active preset switching: Prevented loadPreset() from re-invoking play() while audio is already playing, stopping Stage 2 ∞ Hold transitions from silently starting defaultTimerMinutes or resetting active fade multipliers.
+- Sunrise & Bedtime reliability: Cancelled conflicting sleep/focus timers when Sunrise or Bedtime fade-in starts, bypassed crossfading when switching to a Sunrise/Bedtime preset mid-playback, restricted background automatic Sunrise triggering to active foreground playback (isPlaying), and dismissed Sunrise/Bedtime notifications when their notification actions or launch intents are tapped.
+- Night Clock battery optimization: Aligned Night Clock minute refreshes to exact minute boundaries (60_000L - (now % 60_000L)) instead of waking every second overnight, and guarded blank stage labels in the countdown pill.
+- Insights accuracy & locale: Made the 7-day chart weekday formatter follow the in-app selected language and excluded invalid <= 0 min entries from total session counts.
+- Staged UI defaults & accessibility: Aligned default Stage 2 duration (60 min) with its selectable tiles and gave the staged binaural -/+ stepper buttons full 48dp touch targets and localized content descriptions.
+
 ## [1.1.1] - 2026-12-15\n\nPower and efficiency release — no UI changes. Audio synthesis now runs at a 24 kHz power-saving default (with automatic 44.1 kHz fallback), Android power-saving AudioTrack performance mode is enabled, and streaming buffers are enlarged (~170 ms blocks / ~512 ms ring buffer), cutting audio thread wakeups roughly 7×. Sound synthesis is much lighter: interpolated sine lookup table, Padé soft-clipping, inline XorShift32 noise, reusable per-block slots, silent-oscillator skips, and a fast zero-fill path when muted. Sleep/Focus timers poll at 1 second outside fade-out/transition windows, redundant gain/metadata IPCs are deduplicated, and 1 Hz notification countdown rebuilds pause while the screen is off.\n\n### Changed\n- **Power-saving audio output & deeper buffering:** 24 kHz default sample rate with 44.1 kHz fallback, PERFORMANCE_MODE_POWER_SAVING AudioTrack, ~170 ms blocks / ~512 ms ring buffer.\n- **Lighter synthesis:** sine LUT + interpolation, Padé soft-clip, XorShift32 noise (replacing per-sample sin/cos, tanh, Kotlin Random, and HashMap lookups), reusable slots, silent-skip and zero-fill fast paths.\n- **Fewer background wakeups:** 1 s timer polling outside transitions, deduplicated gain/MediaPlayer/metadata updates, screen-off notification rebuild suppression.\n\n## [1.1.0] - 2026-12-13
 
 Release highlights since the earlier baseline (covering the expanded sound library, Add Sound search & favorites, curated "Surprise me" mixes, focus/sleep/breathing/system features, UI refinements, and bug fixes):

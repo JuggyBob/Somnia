@@ -207,6 +207,12 @@ class BedtimeBootReceiver : BroadcastReceiver() {
                     hour = settings.bedtimeHour,
                     minute = settings.bedtimeMinute
                 )
+                SunriseScheduler.syncSchedule(
+                    context = context,
+                    enabled = settings.sunriseAlarmEnabled,
+                    hour = settings.sunriseHour,
+                    minute = settings.sunriseMinute
+                )
             } finally {
                 pendingResult.finish()
             }

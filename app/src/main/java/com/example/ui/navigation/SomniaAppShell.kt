@@ -91,10 +91,12 @@ import com.example.model.localizedPresetName
 import com.example.ui.components.SavePresetDialog
 import com.example.ui.components.UpdateReleaseDialog
 import com.example.ui.mix.BreathingGuideSheet
+import com.example.ui.mix.InsightsSheet
 import com.example.ui.mix.LayerDetailSheet
 import com.example.ui.mix.MixScreen
 import com.example.ui.mix.MixToneSheet
 import com.example.ui.mix.MixViewModel
+import com.example.ui.mix.NightClockScreen
 import com.example.ui.mix.SleepTimerSheet
 import com.example.ui.presets.PresetsScreen
 import com.example.ui.presets.PresetsViewModel
@@ -214,7 +216,12 @@ fun SomniaAppShell(
     val context = LocalContext.current
 
     val mixViewModel: MixViewModel = viewModel(
-        factory = MixViewModel.Factory(app.audioEngine, app.presetRepository, app.settingsRepository)
+        factory = MixViewModel.Factory(
+            audioEngine = app.audioEngine,
+            presetRepository = app.presetRepository,
+            settingsRepository = app.settingsRepository,
+            sessionHistoryRepository = app.sessionHistoryRepository
+        )
     )
     val presetsViewModel: PresetsViewModel = viewModel(
         factory = PresetsViewModel.Factory(
@@ -232,6 +239,7 @@ fun SomniaAppShell(
     )
 
     val mixUiState by mixViewModel.uiState.collectAsStateWithLifecycle()
+    val insightsSummary by mixViewModel.insightsSummary.collectAsStateWithLifecycle()
     val presetsUiState by presetsViewModel.uiState.collectAsStateWithLifecycle()
     val allUserPresets by app.presetRepository.userPresetsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val binauralPresets by binauralPresetsViewModel.presets.collectAsStateWithLifecycle()
@@ -251,6 +259,8 @@ fun SomniaAppShell(
 
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showBreathingSheet by remember { mutableStateOf(false) }
+    var showInsightsSheet by remember { mutableStateOf(false) }
+    var showNightClock by remember { mutableStateOf(false) }
     var showToneSheet by remember { mutableStateOf(false) }
     var detailLayerId by remember { mutableStateOf<String?>(null) }
     var showLocalAudioSheet by remember { mutableStateOf(false) }
@@ -475,6 +485,8 @@ fun SomniaAppShell(
                                 },
                                 onOpenSleepTimer = { showSleepTimerSheet = true },
                                 onOpenBreathingGuide = { showBreathingSheet = true },
+                                onOpenInsights = { showInsightsSheet = true },
+                                onOpenNightClock = { showNightClock = true },
                                 onOpenToneSheet = { showToneSheet = true },
                                 onOpenLayerDetails = { layerId -> detailLayerId = layerId },
                                 onLayerVolumeChange = mixViewModel::setLayerVolume,
@@ -751,7 +763,11 @@ fun SomniaAppShell(
                                 onBedtimeReminderEnabledChange = settingsViewModel::setBedtimeReminderEnabled,
                                 onBedtimeTimeChange = settingsViewModel::setBedtimeTime,
                                 onBedtimeFadeInSecondsChange = settingsViewModel::setBedtimeFadeInSeconds,
-                                onBedtimePresetIdChange = settingsViewModel::setBedtimePresetId
+                                onBedtimePresetIdChange = settingsViewModel::setBedtimePresetId,
+                                onSunriseAlarmEnabledChange = settingsViewModel::setSunriseAlarmEnabled,
+                                onSunriseTimeChange = settingsViewModel::setSunriseTime,
+                                onSunriseFadeInSecondsChange = settingsViewModel::setSunriseFadeInSeconds,
+                                onSunrisePresetIdChange = settingsViewModel::setSunrisePresetId
                             )
                         }
 
@@ -760,6 +776,8 @@ fun SomniaAppShell(
                                 settings = settings,
                                 onBack = { navController.popBackStack() },
                                 onFadeDurationChange = settingsViewModel::setFadeDurationSeconds,
+                                onSmoothCrossfadeEnabledChange = settingsViewModel::setSmoothCrossfadeEnabled,
+                                onCrossfadeSecondsChange = settingsViewModel::setCrossfadeSeconds,
                                 onResumeAfterInterruptionChange = settingsViewModel::setResumeAfterInterruption,
                                 onMasterWarmthChange = settingsViewModel::setMasterWarmth,
                                 onOrganicDriftChange = settingsViewModel::setOrganicDrift
@@ -794,6 +812,10 @@ fun SomniaAppShell(
             focusState = mixUiState.focusState,
             availablePresets = allAvailablePresets,
             onStartOrUpdateTimer = mixViewModel::startTimer,
+            onStartStagedSchedule = { config, label ->
+                requestNotificationPermissionIfNeeded()
+                mixViewModel.startStagedSleepSchedule(config, label)
+            },
             onCancelTimer = mixViewModel::cancelTimer,
             onStartFocusTimer = { config ->
                 requestNotificationPermissionIfNeeded()
@@ -806,8 +828,40 @@ fun SomniaAppShell(
 
     if (showBreathingSheet) {
         BreathingGuideSheet(
+            hasBreathSyncedLayers = mixUiState.layers.any { it.breathSync },
+            onBreathAmplitudeChanged = mixViewModel::setBreathingEnvelope,
+            onBreathGuideStopped = mixViewModel::resetBreathingEnvelope,
             onPlayPhaseChime = { pitchHz -> mixViewModel.playChimeCue(pitchHz) },
             onDismiss = { showBreathingSheet = false }
+        )
+    }
+
+    if (showInsightsSheet) {
+        InsightsSheet(
+            summary = insightsSummary,
+            onClearHistory = mixViewModel::clearInsightsHistory,
+            onDismiss = { showInsightsSheet = false }
+        )
+    }
+
+    if (showNightClock) {
+        NightClockScreen(
+            layers = mixUiState.layers,
+            isPlaying = mixUiState.isPlaying,
+            activePresetId = mixUiState.activePresetId,
+            activePresetName = mixUiState.activePresetName,
+            isPresetModified = mixUiState.isPresetModified,
+            timerState = mixUiState.timerState,
+            focusState = mixUiState.focusState,
+            tint = settings.nightClockTint,
+            onSelectTint = settingsViewModel::setNightClockTint,
+            onTogglePlayPause = {
+                if (!mixUiState.isPlaying) {
+                    requestNotificationPermissionIfNeeded()
+                }
+                mixViewModel.togglePlayPause()
+            },
+            onExit = { showNightClock = false }
         )
     }
 
@@ -834,6 +888,8 @@ fun SomniaAppShell(
                 lastSavedBinauralPresetId = lastSavedBinauralPresetId,
                 binauralFeedbackMessage = binauralSheetFeedback,
                 onVolumeChange = { mixViewModel.setLayerVolume(layer.id, it) },
+                onPanChange = { mixViewModel.setLayerPan(layer.id, it) },
+                onToggleBreathSync = { mixViewModel.setLayerBreathSync(layer.id, it) },
                 onToggleMute = { mixViewModel.toggleLayerMute(layer.id) },
                 onUpdateBinaural = { mixViewModel.updateBinaural(layer.id, it) },
                 onUpdateAmbient = { mixViewModel.updateAmbient(layer.id, it) },

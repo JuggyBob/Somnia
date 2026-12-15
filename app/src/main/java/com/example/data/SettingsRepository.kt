@@ -15,6 +15,7 @@ import com.example.model.AccentOption
 import com.example.model.AppFont
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
+import com.example.model.NightClockTint
 import com.example.model.SoundLayer
 import com.example.model.SoundType
 import com.example.model.ThemeMode
@@ -50,6 +51,8 @@ class SettingsRepository(private val context: Context) {
         val EXPRESSIVE_ANIMATIONS = booleanPreferencesKey("expressive_animations")
         val DEFAULT_TIMER_MINUTES = intPreferencesKey("default_timer_minutes")
         val FADE_DURATION_SECONDS = intPreferencesKey("fade_duration_seconds")
+        val SMOOTH_CROSSFADE_ENABLED = booleanPreferencesKey("smooth_crossfade_enabled")
+        val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
         val PAUSE_ON_HEADPHONE_DISCONNECT = booleanPreferencesKey("pause_on_headphone_disconnect")
         val RESUME_AFTER_INTERRUPTION = booleanPreferencesKey("resume_after_interruption")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
@@ -62,6 +65,12 @@ class SettingsRepository(private val context: Context) {
         val BEDTIME_MINUTE = intPreferencesKey("bedtime_minute")
         val BEDTIME_FADE_IN_SECONDS = intPreferencesKey("bedtime_fade_in_seconds")
         val BEDTIME_PRESET_ID = stringPreferencesKey("bedtime_preset_id")
+        val SUNRISE_ALARM_ENABLED = booleanPreferencesKey("sunrise_alarm_enabled")
+        val SUNRISE_HOUR = intPreferencesKey("sunrise_hour")
+        val SUNRISE_MINUTE = intPreferencesKey("sunrise_minute")
+        val SUNRISE_FADE_IN_SECONDS = intPreferencesKey("sunrise_fade_in_seconds")
+        val SUNRISE_PRESET_ID = stringPreferencesKey("sunrise_preset_id")
+        val NIGHT_CLOCK_TINT = stringPreferencesKey("night_clock_tint")
         val FAVORITE_SOUND_TYPES = stringSetPreferencesKey("favorite_sound_types")
     }
 
@@ -83,6 +92,10 @@ class SettingsRepository(private val context: Context) {
             AppFont.entries.firstOrNull { it.name == name }
         } ?: AppFont.PLUS_JAKARTA_SANS
 
+        val nightClockTint = prefs[Keys.NIGHT_CLOCK_TINT]?.let { name ->
+            NightClockTint.entries.firstOrNull { it.name == name }
+        } ?: NightClockTint.AMBER
+
         AppSettings(
             appLanguage = appLanguage,
             themeMode = themeMode,
@@ -92,6 +105,8 @@ class SettingsRepository(private val context: Context) {
             expressiveAnimations = prefs[Keys.EXPRESSIVE_ANIMATIONS] ?: true,
             defaultTimerMinutes = prefs[Keys.DEFAULT_TIMER_MINUTES] ?: 0,
             fadeDurationSeconds = prefs[Keys.FADE_DURATION_SECONDS] ?: 3,
+            smoothCrossfadeEnabled = prefs[Keys.SMOOTH_CROSSFADE_ENABLED] ?: true,
+            crossfadeSeconds = (prefs[Keys.CROSSFADE_SECONDS] ?: 2).coerceIn(1, 5),
             pauseOnHeadphonesDisconnected = prefs[Keys.PAUSE_ON_HEADPHONE_DISCONNECT] ?: true,
             resumeAfterInterruption = prefs[Keys.RESUME_AFTER_INTERRUPTION] ?: true,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
@@ -103,6 +118,12 @@ class SettingsRepository(private val context: Context) {
             bedtimeMinute = (prefs[Keys.BEDTIME_MINUTE] ?: 30).coerceIn(0, 59),
             bedtimeFadeInSeconds = (prefs[Keys.BEDTIME_FADE_IN_SECONDS] ?: 30).coerceIn(5, 120),
             bedtimePresetId = prefs[Keys.BEDTIME_PRESET_ID]?.takeIf { it.isNotBlank() },
+            sunriseAlarmEnabled = prefs[Keys.SUNRISE_ALARM_ENABLED] ?: false,
+            sunriseHour = (prefs[Keys.SUNRISE_HOUR] ?: 7).coerceIn(0, 23),
+            sunriseMinute = (prefs[Keys.SUNRISE_MINUTE] ?: 0).coerceIn(0, 59),
+            sunriseFadeInSeconds = (prefs[Keys.SUNRISE_FADE_IN_SECONDS] ?: 120).coerceIn(30, 300),
+            sunrisePresetId = prefs[Keys.SUNRISE_PRESET_ID]?.takeIf { it.isNotBlank() },
+            nightClockTint = nightClockTint,
             favoriteSoundTypes = prefs[Keys.FAVORITE_SOUND_TYPES]
                 ?.mapNotNull { raw -> SoundType.entries.firstOrNull { it.name == raw } }
                 ?.toSet()
@@ -153,6 +174,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setFadeDurationSeconds(seconds: Int) {
         context.somniaDataStore.edit { it[Keys.FADE_DURATION_SECONDS] = seconds.coerceIn(1, 15) }
+    }
+
+    suspend fun setSmoothCrossfadeEnabled(enabled: Boolean) {
+        context.somniaDataStore.edit { it[Keys.SMOOTH_CROSSFADE_ENABLED] = enabled }
+    }
+
+    suspend fun setCrossfadeSeconds(seconds: Int) {
+        context.somniaDataStore.edit { it[Keys.CROSSFADE_SECONDS] = seconds.coerceIn(1, 5) }
     }
 
     suspend fun setPauseOnHeadphonesDisconnected(enabled: Boolean) {
@@ -208,6 +237,35 @@ class SettingsRepository(private val context: Context) {
                 it[Keys.BEDTIME_PRESET_ID] = presetId
             }
         }
+    }
+
+    suspend fun setSunriseAlarmEnabled(enabled: Boolean) {
+        context.somniaDataStore.edit { it[Keys.SUNRISE_ALARM_ENABLED] = enabled }
+    }
+
+    suspend fun setSunriseTime(hour: Int, minute: Int) {
+        context.somniaDataStore.edit {
+            it[Keys.SUNRISE_HOUR] = hour.coerceIn(0, 23)
+            it[Keys.SUNRISE_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setSunriseFadeInSeconds(seconds: Int) {
+        context.somniaDataStore.edit { it[Keys.SUNRISE_FADE_IN_SECONDS] = seconds.coerceIn(30, 300) }
+    }
+
+    suspend fun setSunrisePresetId(presetId: String?) {
+        context.somniaDataStore.edit {
+            if (presetId.isNullOrBlank()) {
+                it.remove(Keys.SUNRISE_PRESET_ID)
+            } else {
+                it[Keys.SUNRISE_PRESET_ID] = presetId
+            }
+        }
+    }
+
+    suspend fun setNightClockTint(tint: NightClockTint) {
+        context.somniaDataStore.edit { it[Keys.NIGHT_CLOCK_TINT] = tint.name }
     }
 
     suspend fun toggleFavoriteSound(type: SoundType) {

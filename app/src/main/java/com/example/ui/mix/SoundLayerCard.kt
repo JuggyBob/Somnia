@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -59,6 +60,7 @@ import com.example.ui.components.layerSubtitle
 import com.example.ui.components.soundTypeIcon
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalExpressiveAnimations
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -175,6 +177,62 @@ fun SoundLayerCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val hasPanBadge = layer.type != com.example.model.SoundType.BINAURAL_BEATS && abs(layer.pan) > 0.04f
+                    if (hasPanBadge || layer.breathSync) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasPanBadge) {
+                                val panPct = (abs(layer.pan) * 100f).roundToInt()
+                                val panLabel = if (layer.pan < 0f) {
+                                    stringResource(R.string.layer_pan_left_short, panPct)
+                                } else {
+                                    stringResource(R.string.layer_pan_right_short, panPct)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                ) {
+                                    Text(
+                                        text = panLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (layer.breathSync) {
+                                Surface(
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Spa,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.layer_breath_sync_badge),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 IconButton(

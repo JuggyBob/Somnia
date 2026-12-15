@@ -4,6 +4,7 @@ import com.example.model.SoundLayer
 import com.example.model.SoundType
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -100,11 +101,23 @@ class AmbientSynthesizer(
     private val dtScaleF = dtScale.toFloat()
     private val brownRmsScale = (1.0 / sqrt(dtScale)).toFloat()
 
+    private val dtScaleMinus1 = (dtScale - 1.0).toFloat()
+    private val dtScaleQuad = (0.5f * dtScaleMinus1 * (dtScaleMinus1 - 1f))
+
     private fun scaleAlpha(alpha44100: Float): Float {
         if (sampleRate == 44100) return alpha44100
         return (1.0 - (1.0 - alpha44100.coerceIn(0f, 0.99f)).pow(dtScale))
             .toFloat()
             .coerceIn(0.0001f, 0.96f)
+    }
+
+    /** Fast branch-minimal alpha scaling for per-sample modulated cutoffs (avoids Double.pow per sample). */
+    private fun scaleAlphaFast(alpha44100: Float): Float {
+        if (sampleRate == 44100) return alpha44100
+        val a = alpha44100.coerceIn(0f, 0.95f)
+        val oneMinusA = 1f - a
+        val powPart = (1f - a * dtScaleMinus1 + a * a * dtScaleQuad).coerceIn(0.04f, 1f)
+        return (1f - oneMinusA * powPart).coerceIn(0.0001f, 0.96f)
     }
 
     private fun scaleDecay(decay44100: Float): Float {
@@ -272,12 +285,27 @@ class AmbientSynthesizer(
         // Organic drift LFO state (uncorrelated per-layer slow breathing)
         var driftPhase = 0.0
         var driftSpeed = 0.0
+
+        // Per-layer stereo panning + fade-out metadata retention
+        var smoothedPanGainL: Float = 1f
+        var smoothedPanGainR: Float = 1f
+        var panInitialized: Boolean = false
+        var lastType: SoundType = SoundType.WHITE_NOISE
+        var lastPrimary: Float = 0.5f
+        var lastSecondary: Float = 0.5f
+        var lastBinauralLeft: Double = 200.0
+        var lastBinauralRight: Double = 206.0
+        var lastPan: Float = 0f
+        var lastBreathSync: Boolean = false
     }
 
     private class RenderSlot {
         var type: SoundType = SoundType.WHITE_NOISE
         lateinit var state: LayerDspState
         var targetGain: Float = 0f
+        var targetPanGainL: Float = 1f
+        var targetPanGainR: Float = 1f
+        var breathSync: Boolean = false
         var primary: Float = 0f
         var secondary: Float = 0f
         var binauralLeft: Double = 200.0
@@ -297,6 +325,7 @@ class AmbientSynthesizer(
 
     private var rngState: Int = ((System.nanoTime().toInt() xor 0x5F3759DF) or 1)
     private var smoothedMasterGain = 0f
+    private var smoothedBreathGain = 1f
     private var masterLpL = 0f
     private var masterLpR = 0f
 
@@ -330,6 +359,7 @@ class AmbientSynthesizer(
         layerStates.clear()
         renderSlots.clear()
         smoothedMasterGain = 0f
+        smoothedBreathGain = 1f
         masterLpL = 0f
         masterLpR = 0f
         chimeEnv = 0f
@@ -340,68 +370,57 @@ class AmbientSynthesizer(
         pendingChimeHz = pitchHz.coerceIn(220.0, 1200.0)
     }
 
-    /**
-     * Renders [frameCount] stereo interleaved 16-bit PCM frames into [outBuffer].
-     * [outBuffer] must have length >= frameCount * 2.
-     */
-    fun renderFrames(
-        outBuffer: ShortArray,
-        frameCount: Int,
-        layers: List<SoundLayer>,
-        targetMasterGain: Float,
-        fadeCoeff: Float = 0.0015f,
-        masterWarmth: Float = 0f,
-        organicDrift: Boolean = false
+    private fun computePanGains(type: SoundType, pan: Float): Pair<Float, Float> {
+        if (type == SoundType.BINAURAL_BEATS) return 1f to 1f
+        val p = pan.coerceIn(-1f, 1f)
+        if (abs(p) < 0.005f) return 1f to 1f
+        val angle = (p + 1f) * (PI / 4.0)
+        val gainL = (cos(angle) * 1.41421356237).toFloat().coerceIn(0f, 1.42f)
+        val gainR = (sin(angle) * 1.41421356237).toFloat().coerceIn(0f, 1.42f)
+        return gainL to gainR
+    }
+
+    private fun populateSlot(
+        slot: RenderSlot,
+        type: SoundType,
+        state: LayerDspState,
+        targetLayerGain: Float,
+        primary: Float,
+        secondary: Float,
+        binauralLeft: Double,
+        binauralRight: Double,
+        pan: Float,
+        breathSync: Boolean
     ) {
-        activeIdScratch.clear()
-        var slotCount = 0
+        slot.type = type
+        slot.state = state
+        slot.targetGain = targetLayerGain
+        slot.breathSync = breathSync
+        val (panL, panR) = computePanGains(type, pan)
+        slot.targetPanGainL = panL
+        slot.targetPanGainR = panR
+        if (!state.panInitialized) {
+            state.smoothedPanGainL = panL
+            state.smoothedPanGainR = panR
+            state.panInitialized = true
+        }
+        slot.primary = primary.coerceIn(0f, 1f)
+        slot.secondary = secondary.coerceIn(0f, 1f)
+        slot.binauralLeft = binauralLeft.coerceIn(40.0, 600.0)
+        slot.binauralRight = binauralRight.coerceIn(40.0, 600.0)
 
-        for (index in 0 until layers.size) {
-            val layer = layers[index]
-            if (layer.type == SoundType.LOCAL_AUDIO) continue
-            activeIdScratch.add(layer.id)
+        state.lastType = type
+        state.lastPrimary = slot.primary
+        state.lastSecondary = slot.secondary
+        state.lastBinauralLeft = slot.binauralLeft
+        state.lastBinauralRight = slot.binauralRight
+        state.lastPan = pan
+        state.lastBreathSync = breathSync
 
-            var state = layerStates[layer.id]
-            if (state == null) {
-                val hash = abs(layer.id.hashCode() + index * 31)
-                val periodSec = 26.0 + (hash % 31).toDouble()
-                state = LayerDspState().apply {
-                    currentFreqL = layer.binaural.leftHz.toDouble()
-                    currentFreqR = layer.binaural.rightHz.toDouble()
-                    thunderCooldown = sampleRate * 3
-                    chirpCooldown = sampleRate / 2
-                    eventCooldown = (sampleRate / 100).coerceAtLeast(1)
-                    driftPhase = ((hash % 360) / 360.0) * TWO_PI
-                    driftSpeed = TWO_PI / (sampleRate * periodSec)
-                }
-                layerStates[layer.id] = state
+        when (type) {
+            SoundType.WHITE_NOISE -> {
+                slot.coef1 = scaleAlpha(0.08f + slot.primary * 0.78f)
             }
-
-            val targetLayerGain = if (layer.isMuted) 0f else layer.volume.coerceIn(0f, 1f)
-            if (state.smoothedGain < 0.00005f && targetLayerGain == 0f) {
-                continue
-            }
-
-            val slot = if (slotCount < renderSlots.size) {
-                renderSlots[slotCount]
-            } else {
-                RenderSlot().also { renderSlots.add(it) }
-            }
-            slotCount++
-
-            slot.type = layer.type
-            slot.state = state
-            slot.targetGain = targetLayerGain
-            slot.primary = layer.ambient.primary.coerceIn(0f, 1f)
-            slot.secondary = layer.ambient.secondary.coerceIn(0f, 1f)
-            slot.binauralLeft = layer.binaural.leftHz.toDouble().coerceIn(40.0, 600.0)
-            slot.binauralRight = layer.binaural.rightHz.toDouble().coerceIn(40.0, 600.0)
-
-            // Pre-compute block-constant parameters once instead of 4096x inside the sample loop
-            when (layer.type) {
-                SoundType.WHITE_NOISE -> {
-                    slot.coef1 = scaleAlpha(0.08f + slot.primary * 0.78f)
-                }
                 SoundType.PINK_NOISE -> {
                     slot.coef1 = scaleAlpha(0.10f + slot.primary * 0.80f)
                 }
@@ -555,13 +574,101 @@ class AmbientSynthesizer(
                 }
                 SoundType.BINAURAL_BEATS, SoundType.LOCAL_AUDIO -> Unit
             }
+    }
+
+    /**
+     * Renders [frameCount] stereo interleaved 16-bit PCM frames into [outBuffer].
+     * [outBuffer] must have length >= frameCount * 2.
+     */
+    fun renderFrames(
+        outBuffer: ShortArray,
+        frameCount: Int,
+        layers: List<SoundLayer>,
+        targetMasterGain: Float,
+        fadeCoeff: Float = 0.0015f,
+        masterWarmth: Float = 0f,
+        organicDrift: Boolean = false,
+        breathingEnvelope: Float = 1f
+    ) {
+        activeIdScratch.clear()
+        var slotCount = 0
+
+        for (index in 0 until layers.size) {
+            val layer = layers[index]
+            if (layer.type == SoundType.LOCAL_AUDIO) continue
+            activeIdScratch.add(layer.id)
+
+            var state = layerStates[layer.id]
+            if (state == null) {
+                val hash = abs(layer.id.hashCode() + index * 31)
+                val periodSec = 26.0 + (hash % 31).toDouble()
+                state = LayerDspState().apply {
+                    currentFreqL = layer.binaural.leftHz.toDouble()
+                    currentFreqR = layer.binaural.rightHz.toDouble()
+                    thunderCooldown = sampleRate * 3
+                    chirpCooldown = sampleRate / 2
+                    eventCooldown = (sampleRate / 100).coerceAtLeast(1)
+                    driftPhase = ((hash % 360) / 360.0) * TWO_PI
+                    driftSpeed = TWO_PI / (sampleRate * periodSec)
+                }
+                layerStates[layer.id] = state
+            }
+
+            val targetLayerGain = if (layer.isMuted) 0f else layer.volume.coerceIn(0f, 1f)
+            if (state.smoothedGain < 0.00005f && targetLayerGain == 0f) {
+                continue
+            }
+
+            val slot = if (slotCount < renderSlots.size) {
+                renderSlots[slotCount]
+            } else {
+                RenderSlot().also { renderSlots.add(it) }
+            }
+            slotCount++
+
+            populateSlot(
+                slot = slot,
+                type = layer.type,
+                state = state,
+                targetLayerGain = targetLayerGain,
+                primary = layer.ambient.primary,
+                secondary = layer.ambient.secondary,
+                binauralLeft = layer.binaural.leftHz.toDouble(),
+                binauralRight = layer.binaural.rightHz.toDouble(),
+                pan = layer.pan,
+                breathSync = layer.breathSync
+            )
         }
 
+        // Smoothly fade out any recently removed layers before reclaiming their DSP state (prevents pops/clicks)
         if (layerStates.size > activeIdScratch.size) {
-            val iterator = layerStates.keys.iterator()
+            val iterator = layerStates.entries.iterator()
             while (iterator.hasNext()) {
-                if (!activeIdScratch.contains(iterator.next())) {
-                    iterator.remove()
+                val entry = iterator.next()
+                if (!activeIdScratch.contains(entry.key)) {
+                    val state = entry.value
+                    if (state.smoothedGain < 0.00025f) {
+                        iterator.remove()
+                    } else {
+                        val slot = if (slotCount < renderSlots.size) {
+                            renderSlots[slotCount]
+                        } else {
+                            RenderSlot().also { renderSlots.add(it) }
+                        }
+                        slotCount++
+                        populateSlot(
+                            slot = slot,
+                            type = state.lastType,
+                            state = state,
+                            targetLayerGain = 0f,
+                            primary = state.lastPrimary,
+                            secondary = state.lastSecondary,
+                            binauralLeft = state.lastBinauralLeft,
+                            binauralRight = state.lastBinauralRight,
+                            pan = state.lastPan,
+                            breathSync = state.lastBreathSync
+                        )
+                    }
                 }
             }
         }
@@ -592,6 +699,7 @@ class AmbientSynthesizer(
             (1.0 - kotlin.math.exp(-TWO_PI * cutoffHz / sampleRate)).toFloat().coerceIn(0.05f, 1f)
         }
         val useWarmth = warmthAlpha < 0.999f
+        val targetBreathGain = breathingEnvelope.coerceIn(0.20f, 1.15f)
         val chimeInc1 = TWO_PI * activeChimeHz / sampleRate
         val chimeInc2 = TWO_PI * (activeChimeHz * 2.003) / sampleRate
         val invSampleRate = 1.0 / sampleRate
@@ -600,6 +708,7 @@ class AmbientSynthesizer(
 
         for (i in 0 until frameCount) {
             smoothedMasterGain += (targetMasterGain - smoothedMasterGain) * gainSmoothCoeff
+            smoothedBreathGain += (targetBreathGain - smoothedBreathGain) * layerGainCoeff
 
             var mixL = 0f
             var mixR = 0f
@@ -608,6 +717,8 @@ class AmbientSynthesizer(
                 val slot = renderSlots[sIdx]
                 val state = slot.state
                 state.smoothedGain += (slot.targetGain - state.smoothedGain) * layerGainCoeff
+                state.smoothedPanGainL += (slot.targetPanGainL - state.smoothedPanGainL) * layerGainCoeff
+                state.smoothedPanGainR += (slot.targetPanGainR - state.smoothedPanGainR) * layerGainCoeff
 
                 if (state.smoothedGain < 0.00005f && slot.targetGain == 0f) continue
 
@@ -854,7 +965,7 @@ class AmbientSynthesizer(
                         val pL = nextPinkL(state, wL * 0.45f)
                         val pR = nextPinkR(state, wR * 0.45f)
 
-                        val foamCutoff = scaleAlpha(0.05f + (0.10f + surfBrightness * 0.45f) * swell)
+                        val foamCutoff = scaleAlphaFast(0.05f + (0.10f + surfBrightness * 0.45f) * swell)
                         state.lpL += (pL - state.lpL) * foamCutoff
                         state.lpR += (pR - state.lpR) * foamCutoff
 
@@ -1400,7 +1511,7 @@ class AmbientSynthesizer(
                         state.lp2R += (pR - state.lp2R) * slot.coef2
 
                         state.motorPhase += slot.doubleParam1
-                        if (state.motorPhase >= TWO_PI) state.motorPhase -= TWO_PI
+                        if (state.motorPhase >= 2.0 * TWO_PI) state.motorPhase -= 2.0 * TWO_PI
                         val engine = (fastSin(state.motorPhase) * 0.026f + fastSin(state.motorPhase * 1.5) * 0.012f) *
                             (0.4f + slot.primary * 0.6f)
 
@@ -1572,7 +1683,7 @@ class AmbientSynthesizer(
                         state.auxEnv1 += (targetAugerEnv - state.auxEnv1) * alphaPelletAuger
 
                         state.motorPhase += slot.doubleParam1
-                        if (state.motorPhase >= TWO_PI) state.motorPhase -= TWO_PI
+                        if (state.motorPhase >= 5.0 * TWO_PI) state.motorPhase -= 5.0 * TWO_PI
                         val steadyFanHum = fastSin(state.motorPhase * 0.6) * 0.015f * (0.25f + blowerHumLevel * 0.55f)
                         val periodicAugerHum = if (state.auxEnv1 > 0.001f) {
                             (fastSin(state.motorPhase) * 0.042f + fastSin(state.motorPhase * 2.0) * 0.018f) *
@@ -1795,9 +1906,10 @@ class AmbientSynthesizer(
                     1f
                 }
 
-                val layerAmp = state.smoothedGain * driftGain
-                mixL += sampleL * layerAmp
-                mixR += sampleR * layerAmp
+                val breathMul = if (slot.breathSync) smoothedBreathGain else 1f
+                val layerAmp = state.smoothedGain * driftGain * breathMul
+                mixL += sampleL * layerAmp * state.smoothedPanGainL
+                mixR += sampleR * layerAmp * state.smoothedPanGainR
             }
 
             if (chimeEnv > 0.0002f) {

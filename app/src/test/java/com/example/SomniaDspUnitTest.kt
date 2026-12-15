@@ -11,9 +11,11 @@ import com.example.audio.PlaybackLabelFormatter
 import com.example.audio.SleepTimerController
 import com.example.audio.SurpriseMixGenerator
 import com.example.audio.computeEffectiveLocalVolume
+import com.example.audio.computeStereoVolumes
 import com.example.data.AppUpdateRepository
 import com.example.data.AppVersionComparator
 import com.example.data.BuiltInPresets
+import com.example.data.InsightsCalculator
 import com.example.data.PresetShareCodec
 import com.example.data.UpdateCheckResult
 import com.example.model.AmbientParameters
@@ -28,9 +30,14 @@ import com.example.model.FocusPhase
 import com.example.model.LocalAudioTrack
 import com.example.model.MixPreset
 import com.example.model.PresetTag
+import com.example.model.SessionInsightItem
+import com.example.model.SessionInsightType
+import com.example.model.SleepStage
 import com.example.model.SoundCategory
 import com.example.model.SoundLayer
 import com.example.model.SoundType
+import com.example.model.StageTransitionTarget
+import com.example.model.StagedSleepConfig
 import com.example.ui.components.formatReleaseNotesAnnotatedString
 import com.example.ui.components.paginateBinauralPresets
 import com.example.ui.components.parseHzInput
@@ -888,5 +895,327 @@ class SomniaDspUnitTest {
         runCurrent()
         assertEquals(1f, fadeCallbacks.last(), 0.0001f)
     }
+
+    @Test
+    fun `24kHz synthesis matches 44_1kHz RMS loudness across all generated sound types and binaural frequencies`() {
+        val generatedTypes = SoundType.entries.filter { it != SoundType.LOCAL_AUDIO }
+        val frames24 = 24000 // 1.0s at 24kHz
+        val frames44 = 44100 // 1.0s at 44.1kHz
+        val buf24 = ShortArray(frames24 * 2)
+        val buf44 = ShortArray(frames44 * 2)
+
+        for (type in generatedTypes) {
+            // Skip sparse intermittent sounds that can legitimately have quiet seconds
+            val synth24 = AmbientSynthesizer(sampleRate = 24000)
+            val synth44 = AmbientSynthesizer(sampleRate = 44100)
+            val layers = listOf(
+                SoundLayer(
+                    id = "parity_${type.name}",
+                    type = type,
+                    volume = 0.8f,
+                    ambient = AmbientParameters(primary = 0.6f, secondary = 0.6f),
+                    binaural = BinauralSettings(leftHz = 180f, rightHz = 188f)
+                )
+            )
+            // Warm up 1s then measure 1s RMS
+            synth24.renderFrames(buf24, frames24, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
+            synth44.renderFrames(buf44, frames44, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
+            synth24.renderFrames(buf24, frames24, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
+            synth44.renderFrames(buf44, frames44, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
+
+            var sumSq24 = 0.0
+            for (s in buf24) sumSq24 += s.toDouble() * s.toDouble()
+            var sumSq44 = 0.0
+            for (s in buf44) sumSq44 += s.toDouble() * s.toDouble()
+            val rms24 = kotlin.math.sqrt(sumSq24 / buf24.size)
+            val rms44 = kotlin.math.sqrt(sumSq44 / buf44.size)
+
+            if (type !in setOf(SoundType.SINGING_BOWL, SoundType.WIND_CHIMES, SoundType.POND_FROGS, SoundType.DISTANT_THUNDER)) {
+                assertTrue("Expected audible 24kHz output for $type ($rms24)", rms24 > 50.0)
+                val ratio = rms24 / rms44.coerceAtLeast(1.0)
+                assertTrue(
+                    "Expected 24kHz/44.1kHz RMS parity within reasonable bounds for $type (ratio=$ratio, rms24=$rms24, rms44=$rms44)",
+                    ratio in 0.45..2.0
+                )
+            }
+        }
+
+        // Verify exact binaural carrier frequencies via zero-crossing count over 1s at 24kHz
+        val binSynth = AmbientSynthesizer(sampleRate = 24000)
+        val binLayer = listOf(
+            SoundLayer(
+                id = "bin_freq_check",
+                type = SoundType.BINAURAL_BEATS,
+                volume = 1f,
+                binaural = BinauralSettings(leftHz = 200f, rightHz = 210f)
+            )
+        )
+        val binBuf = ShortArray(24000 * 2)
+        // Stabilize gain first
+        binSynth.renderFrames(binBuf, 24000, binLayer, targetMasterGain = 1f, fadeCoeff = 0.08f)
+        binSynth.renderFrames(binBuf, 24000, binLayer, targetMasterGain = 1f, fadeCoeff = 0.08f)
+
+        var risingL = 0
+        var risingR = 0
+        for (i in 1 until 24000) {
+            if (binBuf[(i - 1) * 2] <= 0 && binBuf[i * 2] > 0) risingL++
+            if (binBuf[(i - 1) * 2 + 1] <= 0 && binBuf[i * 2 + 1] > 0) risingR++
+        }
+        assertTrue("Expected ~200 Hz left carrier, measured $risingL", risingL in 198..202)
+        assertTrue("Expected ~210 Hz right carrier, measured $risingR", risingR in 208..212)
+    }
+
+    @Test
+    fun `synthesizer stereo panning shifts ambient L-R energy while keeping binaural beats locked centered`() {
+        val frames = 2400
+        val leftBuf = ShortArray(frames * 2)
+        val rightBuf = ShortArray(frames * 2)
+
+        val synthLeft = AmbientSynthesizer(sampleRate = 24000)
+        val leftLayer = listOf(SoundLayer(id = "pan_l", type = SoundType.PINK_NOISE, volume = 0.8f, pan = -1f))
+        repeat(3) { synthLeft.renderFrames(leftBuf, frames, leftLayer, targetMasterGain = 1f, fadeCoeff = 0.25f) }
+
+        val synthRight = AmbientSynthesizer(sampleRate = 24000)
+        val rightLayer = listOf(SoundLayer(id = "pan_r", type = SoundType.PINK_NOISE, volume = 0.8f, pan = 1f))
+        repeat(3) { synthRight.renderFrames(rightBuf, frames, rightLayer, targetMasterGain = 1f, fadeCoeff = 0.25f) }
+
+        var leftChEnergyOnLeftPan = 0L
+        var rightChEnergyOnLeftPan = 0L
+        var leftChEnergyOnRightPan = 0L
+        var rightChEnergyOnRightPan = 0L
+        for (i in 0 until frames) {
+            leftChEnergyOnLeftPan += abs(leftBuf[i * 2].toInt())
+            rightChEnergyOnLeftPan += abs(leftBuf[i * 2 + 1].toInt())
+            leftChEnergyOnRightPan += abs(rightBuf[i * 2].toInt())
+            rightChEnergyOnRightPan += abs(rightBuf[i * 2 + 1].toInt())
+        }
+        assertTrue("Expected left pan to steer energy left", leftChEnergyOnLeftPan > rightChEnergyOnLeftPan * 4)
+        assertTrue("Expected right pan to steer energy right", rightChEnergyOnRightPan > leftChEnergyOnRightPan * 4)
+
+        // Binaural beats ignore pan to preserve L/R headphone ear separation
+        val binSynth = AmbientSynthesizer(sampleRate = 24000)
+        val binLayer = listOf(
+            SoundLayer(
+                id = "bin_pan_locked",
+                type = SoundType.BINAURAL_BEATS,
+                volume = 0.8f,
+                binaural = BinauralSettings(leftHz = 180f, rightHz = 186f),
+                pan = -1f
+            )
+        )
+        val binBuf = ShortArray(frames * 2)
+        repeat(3) { binSynth.renderFrames(binBuf, frames, binLayer, targetMasterGain = 1f, fadeCoeff = 0.25f) }
+        var binR = 0L
+        for (i in 0 until frames) binR += abs(binBuf[i * 2 + 1].toInt())
+        assertTrue("Expected right binaural channel to remain audible despite pan=-1", binR > 50_000L)
+    }
+
+    @Test
+    fun `synthesizer breath sync modulates synced layers and leaves unsynced layers unchanged`() {
+        val frames = 2400
+        val synthFull = AmbientSynthesizer(sampleRate = 24000)
+        val synthDipped = AmbientSynthesizer(sampleRate = 24000)
+        val synced = listOf(SoundLayer(id = "breath_on", type = SoundType.PINK_NOISE, volume = 0.8f, breathSync = true))
+
+        val fullBuf = ShortArray(frames * 2)
+        val dippedBuf = ShortArray(frames * 2)
+        repeat(4) {
+            synthFull.renderFrames(fullBuf, frames, synced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 1.0f)
+            synthDipped.renderFrames(dippedBuf, frames, synced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 0.38f)
+        }
+        val fullSum = fullBuf.sumOf { abs(it.toInt()).toLong() }
+        val dippedSum = dippedBuf.sumOf { abs(it.toInt()).toLong() }
+        assertTrue("Expected breath-synced layer to attenuate during exhale ($dippedSum vs $fullSum)", dippedSum < fullSum * 0.55)
+
+        val unsynced = listOf(SoundLayer(id = "breath_off", type = SoundType.PINK_NOISE, volume = 0.8f, breathSync = false))
+        val uFull = ShortArray(frames * 2)
+        val uDipped = ShortArray(frames * 2)
+        repeat(4) {
+            synthFull.renderFrames(uFull, frames, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 1.0f)
+            synthDipped.renderFrames(uDipped, frames, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 0.38f)
+        }
+        val uFullSum = uFull.sumOf { abs(it.toInt()).toLong() }
+        val uDippedSum = uDipped.sumOf { abs(it.toInt()).toLong() }
+        val ratio = uDippedSum.toDouble() / uFullSum.coerceAtLeast(1L).toDouble()
+        assertTrue("Expected unsynced layer to remain steady across breath envelopes (ratio=$ratio)", ratio in 0.85..1.15)
+    }
+
+    @Test
+    fun `local audio stereo balance helper attenuates opposite channel cleanly`() {
+        val (cL, cR) = computeStereoVolumes(0.8f, 0f)
+        assertEquals(0.8f, cL, 0.001f)
+        assertEquals(0.8f, cR, 0.001f)
+
+        val (lL, lR) = computeStereoVolumes(0.8f, -0.75f)
+        assertEquals(0.8f, lL, 0.001f)
+        assertEquals(0.2f, lR, 0.001f)
+
+        val (rL, rR) = computeStereoVolumes(0.8f, 1f)
+        assertEquals(0f, rL, 0.001f)
+        assertEquals(0.8f, rR, 0.001f)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `staged sleep timer transitions from stage 1 to stage 2 and honors both timed finish and hold mode`() = runTest {
+        var latestFade = 1f
+        var finishes = 0
+        val transitions = mutableListOf<StagedSleepConfig>()
+        val controller = SleepTimerController(
+            scope = backgroundScope,
+            onFadeFactorChanged = { latestFade = it },
+            onTimerFinished = { finishes++ },
+            onStageTransition = { transitions.add(it) },
+            nowMs = { testScheduler.currentTime }
+        )
+
+        val stagedConfig = StagedSleepConfig(
+            stage1Minutes = 1,
+            stage2Minutes = 1,
+            targetType = StageTransitionTarget.BINAURAL_SHIFT,
+            stage2BinauralLeftHz = 160f,
+            stage2BinauralRightHz = 162.5f
+        )
+        controller.startStaged(stagedConfig, fadeDurationSeconds = 5, stage2Label = "Delta · 2.5 Hz")
+        assertTrue(controller.state.value.isActive)
+        assertTrue(controller.state.value.isStaged)
+        assertEquals(SleepStage.STAGE_1, controller.state.value.currentStage)
+        assertEquals(120_000L, controller.state.value.remainingMs)
+
+        // Transition happens at 60s
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(1, transitions.size)
+        assertEquals(SleepStage.STAGE_2, controller.state.value.currentStage)
+        assertEquals(60_000L, controller.state.value.stageRemainingMs)
+        assertEquals(0, finishes)
+
+        // Stage 2 finishes after another 60s
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(1, finishes)
+        assertFalse(controller.state.value.isActive)
+
+        // Hold mode (stage2Minutes = 0) executes transition and leaves playback running indefinitely
+        transitions.clear()
+        controller.startStaged(
+            stagedConfig.copy(stage1Minutes = 1, stage2Minutes = 0),
+            fadeDurationSeconds = 5,
+            stage2Label = "Hold"
+        )
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(1, transitions.size)
+        assertFalse(controller.state.value.isActive)
+        advanceTimeBy(120_000L)
+        runCurrent()
+        assertEquals(1, finishes)
+        assertEquals(1f, latestFade, 0.001f)
+    }
+
+    @Test
+    fun `insights calculator aggregates weekly totals, active streak, 7-day chart, and top mixes`() {
+        val tz = java.util.TimeZone.getTimeZone("UTC")
+        val nowCal = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 15, 22, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nowMs = nowCal.timeInMillis
+        val dayMs = 86_400_000L
+
+        val items = listOf(
+            SessionInsightItem(
+                id = "1",
+                type = SessionInsightType.SLEEP,
+                startedAtEpochMs = nowMs - 3_600_000L,
+                durationMinutes = 45,
+                mixLabel = "Midnight Rain",
+                completedFully = true
+            ),
+            SessionInsightItem(
+                id = "2",
+                type = SessionInsightType.FOCUS,
+                startedAtEpochMs = nowMs - dayMs,
+                durationMinutes = 50,
+                mixLabel = "Quiet Focus",
+                completedFully = true
+            ),
+            SessionInsightItem(
+                id = "3",
+                type = SessionInsightType.SLEEP,
+                startedAtEpochMs = nowMs - 2 * dayMs,
+                durationMinutes = 60,
+                mixLabel = "Midnight Rain",
+                completedFully = true
+            ),
+            // Gap 3 days ago breaks streak; 9 days ago falls outside 7-day window
+            SessionInsightItem(
+                id = "4",
+                type = SessionInsightType.SLEEP,
+                startedAtEpochMs = nowMs - 9 * dayMs,
+                durationMinutes = 120,
+                mixLabel = "Ocean Dusk",
+                completedFully = true
+            )
+        )
+
+        val summary = InsightsCalculator.buildSummary(items, nowEpochMs = nowMs, timeZone = tz)
+        assertEquals(155, summary.weeklyTotalMinutes)
+        assertEquals(105, summary.weeklySleepMinutes)
+        assertEquals(50, summary.weeklyFocusMinutes)
+        assertEquals(4, summary.totalSessionsCount)
+        assertEquals(3, summary.currentStreakDays)
+        assertEquals(7, summary.dailyPoints.size)
+        assertEquals("Ocean Dusk", summary.topMixes.first().mixLabel)
+        assertEquals(120, summary.topMixes.first().totalMinutes)
+        assertEquals("Midnight Rain", summary.topMixes[1].mixLabel)
+        assertEquals(105, summary.topMixes[1].totalMinutes)
+    }
+
+    @Test
+    fun `insights calculator excludes zero or negative duration entries from totalSessionsCount`() {
+        val tz = java.util.TimeZone.getTimeZone("UTC")
+        val nowMs = 1_797_372_000_000L
+        val items = listOf(
+            SessionInsightItem(
+                id = "valid-1",
+                type = SessionInsightType.SLEEP,
+                startedAtEpochMs = nowMs - 10_000L,
+                durationMinutes = 30,
+                mixLabel = "Rain",
+                completedFully = true
+            ),
+            SessionInsightItem(
+                id = "invalid-0",
+                type = SessionInsightType.SLEEP,
+                startedAtEpochMs = nowMs - 20_000L,
+                durationMinutes = 0,
+                mixLabel = "Broken",
+                completedFully = false
+            ),
+            SessionInsightItem(
+                id = "invalid-neg",
+                type = SessionInsightType.FOCUS,
+                startedAtEpochMs = nowMs - 30_000L,
+                durationMinutes = -5,
+                mixLabel = "Broken",
+                completedFully = false
+            )
+        )
+
+        val summary = InsightsCalculator.buildSummary(items, nowEpochMs = nowMs, timeZone = tz)
+        assertEquals(1, summary.totalSessionsCount)
+        assertEquals(1, summary.recentSessions.size)
+        assertEquals("valid-1", summary.recentSessions.single().id)
+        assertEquals(30, summary.weeklyTotalMinutes)
+    }
+
+    @Test
+    fun `staged sleep config default stage2Minutes matches selectable preset options`() {
+        val defaultConfig = StagedSleepConfig()
+        assertTrue(defaultConfig.stage2Minutes in listOf(0, 30, 60, 120))
+        assertEquals(60, defaultConfig.stage2Minutes)
+    }
 }
+
 

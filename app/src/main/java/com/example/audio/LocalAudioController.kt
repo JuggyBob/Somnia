@@ -21,8 +21,10 @@ class LocalAudioController(
         val uriString: String,
         val player: MediaPlayer,
         var isPrepared: Boolean = false,
-        var targetVolume: Float = 0.65f,
-        var currentVolume: Float = 0f
+        var targetLeftVol: Float = 0.65f,
+        var targetRightVol: Float = 0.65f,
+        var currentLeftVol: Float = 0f,
+        var currentRightVol: Float = 0f
     )
 
     private val players = LinkedHashMap<String, PlayerHolder>()
@@ -30,7 +32,12 @@ class LocalAudioController(
     private var lastMasterGain = 1f
 
     @Synchronized
-    fun sync(layers: List<SoundLayer>, isPlaying: Boolean, masterGain: Float) {
+    fun sync(
+        layers: List<SoundLayer>,
+        isPlaying: Boolean,
+        masterGain: Float,
+        breathingEnvelope: Float = 1f
+    ) {
         lastIsPlaying = isPlaying
         lastMasterGain = masterGain
 
@@ -63,34 +70,45 @@ class LocalAudioController(
             val holder = players[layer.id] ?: createPlayerHolder(layer.id, track.uriString)
             if (holder != null) {
                 players[layer.id] = holder
+                val breathMul = if (layer.breathSync) breathingEnvelope.coerceIn(0.2f, 1.15f) else 1f
                 val effective = computeEffectiveLocalVolume(
                     layerVolume = layer.volume,
-                    masterGain = masterGain,
+                    masterGain = masterGain * breathMul,
                     isPlaying = isPlaying,
                     isMuted = layer.isMuted
                 )
-                holder.targetVolume = effective
-                applyPlaybackState(holder, isPlaying && !layer.isMuted, effective)
+                val (leftVol, rightVol) = computeStereoVolumes(effective, layer.pan)
+                holder.targetLeftVol = leftVol
+                holder.targetRightVol = rightVol
+                applyPlaybackState(holder, isPlaying && !layer.isMuted, leftVol, rightVol)
             }
         }
     }
 
     @Synchronized
-    fun updateMasterGain(masterGain: Float, isPlaying: Boolean, layers: List<SoundLayer>) {
+    fun updateMasterGain(
+        masterGain: Float,
+        isPlaying: Boolean,
+        layers: List<SoundLayer>,
+        breathingEnvelope: Float = 1f
+    ) {
         lastMasterGain = masterGain
         lastIsPlaying = isPlaying
         if (players.isEmpty()) return
         for (layer in layers) {
             if (layer.type != SoundType.LOCAL_AUDIO) continue
             val holder = players[layer.id] ?: continue
+            val breathMul = if (layer.breathSync) breathingEnvelope.coerceIn(0.2f, 1.15f) else 1f
             val effective = computeEffectiveLocalVolume(
                 layerVolume = layer.volume,
-                masterGain = masterGain,
+                masterGain = masterGain * breathMul,
                 isPlaying = isPlaying,
                 isMuted = layer.isMuted
             )
-            holder.targetVolume = effective
-            applyPlaybackState(holder, isPlaying && !layer.isMuted, effective)
+            val (leftVol, rightVol) = computeStereoVolumes(effective, layer.pan)
+            holder.targetLeftVol = leftVol
+            holder.targetRightVol = rightVol
+            applyPlaybackState(holder, isPlaying && !layer.isMuted, leftVol, rightVol)
         }
     }
 
@@ -109,9 +127,10 @@ class LocalAudioController(
                 synchronized(this) {
                     holder.isPrepared = true
                     mp.isLooping = true
-                    holder.currentVolume = holder.targetVolume
-                    mp.setVolume(holder.targetVolume, holder.targetVolume)
-                    if (lastIsPlaying && holder.targetVolume > 0f) {
+                    holder.currentLeftVol = holder.targetLeftVol
+                    holder.currentRightVol = holder.targetRightVol
+                    mp.setVolume(holder.targetLeftVol, holder.targetRightVol)
+                    if (lastIsPlaying && (holder.targetLeftVol > 0f || holder.targetRightVol > 0f)) {
                         runCatching { mp.start() }
                     }
                 }
@@ -133,13 +152,22 @@ class LocalAudioController(
         }
     }
 
-    private fun applyPlaybackState(holder: PlayerHolder, shouldPlay: Boolean, volume: Float) {
+    private fun applyPlaybackState(
+        holder: PlayerHolder,
+        shouldPlay: Boolean,
+        leftVolume: Float,
+        rightVolume: Float
+    ) {
         if (!holder.isPrepared) return
         try {
-            val clamped = volume.coerceIn(0f, 1f)
-            if (kotlin.math.abs(clamped - holder.currentVolume) > 0.0005f) {
-                holder.currentVolume = clamped
-                holder.player.setVolume(clamped, clamped)
+            val clampedL = leftVolume.coerceIn(0f, 1f)
+            val clampedR = rightVolume.coerceIn(0f, 1f)
+            if (kotlin.math.abs(clampedL - holder.currentLeftVol) > 0.0005f ||
+                kotlin.math.abs(clampedR - holder.currentRightVol) > 0.0005f
+            ) {
+                holder.currentLeftVol = clampedL
+                holder.currentRightVol = clampedR
+                holder.player.setVolume(clampedL, clampedR)
             }
             if (shouldPlay) {
                 if (!holder.player.isPlaying) {
@@ -181,4 +209,12 @@ internal fun computeEffectiveLocalVolume(
 ): Float {
     if (!isPlaying || isMuted) return 0f
     return (layerVolume.coerceIn(0f, 1f) * masterGain.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+}
+
+internal fun computeStereoVolumes(baseVolume: Float, pan: Float): Pair<Float, Float> {
+    val v = baseVolume.coerceIn(0f, 1f)
+    val p = pan.coerceIn(-1f, 1f)
+    val left = if (p > 0f) v * (1f - p) else v
+    val right = if (p < 0f) v * (1f + p) else v
+    return left.coerceIn(0f, 1f) to right.coerceIn(0f, 1f)
 }

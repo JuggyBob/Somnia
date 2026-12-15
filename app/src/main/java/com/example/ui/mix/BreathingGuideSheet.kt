@@ -35,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +76,9 @@ private enum class BreathPhase {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BreathingGuideSheet(
+    hasBreathSyncedLayers: Boolean = false,
+    onBreathAmplitudeChanged: (Float) -> Unit = {},
+    onBreathGuideStopped: () -> Unit = {},
     onPlayPhaseChime: (Double) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -159,6 +163,19 @@ fun BreathingGuideSheet(
         animationSpec = tween(durationMillis = phaseAnimMs, easing = FastOutSlowInEasing),
         label = "breathOrbScale"
     )
+
+    val normalizedBreath = ((animatedScale - 0.56f) / (1.0f - 0.56f)).coerceIn(0f, 1f)
+    val breathAudioGain = 0.38f + 0.62f * normalizedBreath
+
+    LaunchedEffect(isRunning, breathAudioGain) {
+        onBreathAmplitudeChanged(if (isRunning) breathAudioGain else 1.0f)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onBreathGuideStopped()
+        }
+    }
 
     val phaseLabel = when {
         !isRunning -> stringResource(R.string.breathing_ready)
@@ -278,6 +295,25 @@ fun BreathingGuideSheet(
                 text = stringResource(R.string.breathing_cycles_count, cyclesCompleted),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = stringResource(
+                    if (hasBreathSyncedLayers) {
+                        R.string.breathing_sync_active_badge
+                    } else {
+                        R.string.breathing_sync_hint_badge
+                    }
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (hasBreathSyncedLayers) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                },
+                textAlign = TextAlign.Center
             )
 
             Spacer(modifier = Modifier.height(14.dp))

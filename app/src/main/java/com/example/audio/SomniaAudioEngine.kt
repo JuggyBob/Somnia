@@ -16,6 +16,7 @@ import com.example.data.BuiltInPresets
 import com.example.data.LocalAudioBrowserRepository
 import com.example.data.PersistedMixSnapshot
 import com.example.data.PresetRepository
+import com.example.data.SessionHistoryRepository
 import com.example.data.SettingsRepository
 import com.example.model.AmbientParameters
 import com.example.model.AppSettings
@@ -25,9 +26,12 @@ import com.example.model.FocusPhase
 import com.example.model.FocusTimerState
 import com.example.model.LocalAudioTrack
 import com.example.model.MixPreset
+import com.example.model.SessionInsightType
 import com.example.model.SleepTimerState
 import com.example.model.SoundLayer
 import com.example.model.SoundType
+import com.example.model.StageTransitionTarget
+import com.example.model.StagedSleepConfig
 import com.example.model.UiText
 import com.example.model.defaultAmbientParameters
 import kotlinx.coroutines.CoroutineScope
@@ -45,12 +49,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 class SomniaAudioEngine(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
     private val presetRepository: PresetRepository,
-    private val localAudioBrowserRepository: LocalAudioBrowserRepository
+    private val localAudioBrowserRepository: LocalAudioBrowserRepository,
+    private val sessionHistoryRepository: SessionHistoryRepository? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -89,11 +95,22 @@ class SomniaAudioEngine(
     @Volatile
     private var gentleFadeMultiplier = 1f
 
+    @Volatile
+    private var crossfadeMultiplier = 1f
+
+    @Volatile
+    private var breathingEnvelope = 1f
+
+    @Volatile
+    private var playbackStartedAtMs: Long? = null
+
     private val synthRunning = AtomicBoolean(false)
     private var synthThread: Thread? = null
     private var audioTrack: AudioTrack? = null
     private var pauseReleaseJob: Job? = null
     private var gentleFadeJob: Job? = null
+    private var crossfadeJob: Job? = null
+    private var duckJob: Job? = null
     private var persistJob: Job? = null
     private var preBreakFocusMix: PersistedMixSnapshot? = null
     private var undoSurpriseSnapshot: Pair<PersistedMixSnapshot, Boolean>? = null
@@ -122,8 +139,7 @@ class SomniaAudioEngine(
             }
         },
         onDuckChanged = { ducked ->
-            duckMultiplier = if (ducked) 0.35f else 1f
-            syncLocalAudio()
+            animateDuckTo(if (ducked) 0.35f else 1f)
         },
         onHeadphonesDisconnected = {
             if (currentSettings.pauseOnHeadphonesDisconnected && _isPlaying.value) {
@@ -139,7 +155,14 @@ class SomniaAudioEngine(
             syncLocalAudio()
         },
         onTimerFinished = {
+            recordActiveSessionIfMeaningful(
+                type = SessionInsightType.SLEEP,
+                completedFully = true
+            )
             pause(immediate = false)
+        },
+        onStageTransition = { config ->
+            handleStagedSleepTransition(config)
         },
         nowMs = { SystemClock.elapsedRealtime() }
     )
@@ -196,6 +219,10 @@ class SomniaAudioEngine(
         },
         onSessionFinished = { config ->
             preBreakFocusMix = null
+            recordActiveSessionIfMeaningful(
+                type = SessionInsightType.FOCUS,
+                completedFully = true
+            )
             if (config.playTransitionChime) {
                 playChimeCue(659.25)
             }
@@ -280,7 +307,7 @@ class SomniaAudioEngine(
         if (_isPlaying.value) pause() else play()
     }
 
-    fun play() {
+    fun play(startDefaultTimerIfIdle: Boolean = true) {
         val currentLayers = _layers.value
         if (currentLayers.isEmpty()) return
 
@@ -288,6 +315,8 @@ class SomniaAudioEngine(
         pauseReleaseJob = null
         gentleFadeJob?.cancel()
         gentleFadeJob = null
+        crossfadeJob?.cancel()
+        crossfadeJob = null
 
         val granted = sessionCoordinator.requestFocusAndRegisterNoisy()
         if (!granted) {
@@ -299,8 +328,13 @@ class SomniaAudioEngine(
         playFadeMultiplier = 1f
         timerFadeMultiplier = 1f
         gentleFadeMultiplier = 1f
+        crossfadeMultiplier = 1f
+        if (playbackStartedAtMs == null) {
+            playbackStartedAtMs = System.currentTimeMillis()
+        }
 
-        if (!sleepTimerController.state.value.isActive &&
+        if (startDefaultTimerIfIdle &&
+            !sleepTimerController.state.value.isActive &&
             !focusTimerController.state.value.isActive &&
             currentSettings.defaultTimerMinutes > 0
         ) {
@@ -322,16 +356,33 @@ class SomniaAudioEngine(
         }
     }
 
-    suspend fun startGentleFadeInSuspended(fadeInSeconds: Int = 30, presetId: String? = null): Boolean {
+    suspend fun startSunriseFadeInSuspended(fadeInSeconds: Int = 120, presetId: String? = null): Boolean {
+        val started = startGentleFadeInSuspended(
+            fadeInSeconds = fadeInSeconds,
+            presetId = presetId,
+            maxFadeSeconds = 300
+        )
+        return started
+    }
+
+    suspend fun startGentleFadeInSuspended(
+        fadeInSeconds: Int = 30,
+        presetId: String? = null,
+        maxFadeSeconds: Int = 120
+    ): Boolean {
         awaitInitialRestore()
+        sleepTimerController.cancel()
+        focusTimerController.cancel()
+        preBreakFocusMix = null
+
         if (!presetId.isNullOrBlank()) {
             presetRepository.findPresetById(presetId)?.let {
-                loadPreset(it, autoPlay = false)
+                loadPreset(it, autoPlay = false, allowCrossfade = false)
             }
         }
         if (_layers.value.isEmpty()) {
             BuiltInPresets.all.firstOrNull()?.let {
-                loadPreset(it, autoPlay = false)
+                loadPreset(it, autoPlay = false, allowCrossfade = false)
             }
         }
         val currentLayers = _layers.value
@@ -340,6 +391,9 @@ class SomniaAudioEngine(
         pauseReleaseJob?.cancel()
         pauseReleaseJob = null
         gentleFadeJob?.cancel()
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        crossfadeMultiplier = 1f
 
         val granted = sessionCoordinator.requestFocusAndRegisterNoisy()
         if (!granted) {
@@ -351,25 +405,30 @@ class SomniaAudioEngine(
         _isPlaying.value = true
         playFadeMultiplier = 1f
         timerFadeMultiplier = 1f
+        if (playbackStartedAtMs == null) {
+            playbackStartedAtMs = System.currentTimeMillis()
+        }
 
         ensureSynthThreadIfNeeded(currentLayers)
         syncLocalAudio()
         startOrUpdateService()
         ExternalControlsUpdater.notifyAll(context)
 
-        val totalMs = fadeInSeconds.coerceIn(3, 120) * 1000L
-        val steps = (totalMs / 200L).toInt().coerceAtLeast(5)
+        val totalMs = fadeInSeconds.coerceIn(3, maxFadeSeconds) * 1000L
+        val steps = (totalMs / 250L).toInt().coerceAtLeast(5)
         gentleFadeJob = scope.launch {
             for (step in 1..steps) {
-                delay(200L)
+                delay(250L)
                 if (!_isPlaying.value) break
                 val fraction = step.toFloat() / steps.toFloat()
                 // Smooth ease-in curve
                 gentleFadeMultiplier = (0.02f + 0.98f * fraction * fraction).coerceIn(0f, 1f)
                 syncLocalAudio()
             }
-            gentleFadeMultiplier = 1f
-            syncLocalAudio()
+            if (_isPlaying.value) {
+                gentleFadeMultiplier = 1f
+                syncLocalAudio()
+            }
         }
         return true
     }
@@ -381,6 +440,18 @@ class SomniaAudioEngine(
         gentleFadeJob?.cancel()
         gentleFadeJob = null
         gentleFadeMultiplier = 1f
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        crossfadeMultiplier = 1f
+
+        recordActiveSessionIfMeaningful(
+            type = if (focusTimerController.state.value.isActive) {
+                SessionInsightType.FOCUS
+            } else {
+                SessionInsightType.SLEEP
+            },
+            completedFully = false
+        )
 
         if (!_isPlaying.value && !synthRunning.get()) return
         _isPlaying.value = false
@@ -392,7 +463,7 @@ class SomniaAudioEngine(
         pauseReleaseJob?.cancel()
         pauseReleaseJob = scope.launch {
             if (!immediate) {
-                val fadeMs = (currentSettings.fadeDurationSeconds.coerceIn(1, 5) * 140L).coerceIn(180L, 650L)
+                val fadeMs = (currentSettings.fadeDurationSeconds.coerceIn(1, 5) * 140L).coerceIn(580L, 850L)
                 delay(fadeMs)
             }
             if (!_isPlaying.value) {
@@ -407,6 +478,20 @@ class SomniaAudioEngine(
         gentleFadeJob?.cancel()
         gentleFadeJob = null
         gentleFadeMultiplier = 1f
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        crossfadeMultiplier = 1f
+        duckJob?.cancel()
+        duckJob = null
+        duckMultiplier = 1f
+        recordActiveSessionIfMeaningful(
+            type = if (focusTimerController.state.value.isActive) {
+                SessionInsightType.FOCUS
+            } else {
+                SessionInsightType.SLEEP
+            },
+            completedFully = false
+        )
         preBreakFocusMix = null
         undoSurpriseSnapshot = null
         _isPlaying.value = false
@@ -468,11 +553,21 @@ class SomniaAudioEngine(
         }
     }
 
+    private fun cancelCrossfade() {
+        if (crossfadeJob != null || crossfadeMultiplier != 1f) {
+            crossfadeJob?.cancel()
+            crossfadeJob = null
+            crossfadeMultiplier = 1f
+            syncLocalAudio()
+        }
+    }
+
     fun addGeneratedSound(type: SoundType): SoundLayer {
         val existing = _layers.value.firstOrNull { it.type == type }
         if (existing != null && type != SoundType.LOCAL_AUDIO) {
             return existing
         }
+        cancelCrossfade()
         val newLayer = SoundLayer(
             id = UUID.randomUUID().toString(),
             type = type,
@@ -486,6 +581,7 @@ class SomniaAudioEngine(
     }
 
     fun addOrReplaceLocalAudio(track: LocalAudioTrack, replaceLayerId: String? = null): SoundLayer {
+        cancelCrossfade()
         val current = _layers.value.toMutableList()
         if (replaceLayerId != null) {
             val idx = current.indexOfFirst { it.id == replaceLayerId }
@@ -511,6 +607,7 @@ class SomniaAudioEngine(
     }
 
     fun setLayerVolume(layerId: String, volume: Float) {
+        cancelCrossfade()
         val clamped = volume.coerceIn(0f, 1f)
         updateLayers(
             _layers.value.map { if (it.id == layerId) it.copy(volume = clamped) else it },
@@ -518,7 +615,44 @@ class SomniaAudioEngine(
         )
     }
 
+    fun setLayerPan(layerId: String, pan: Float) {
+        cancelCrossfade()
+        val clamped = pan.coerceIn(-1f, 1f).let { if (abs(it) < 0.035f) 0f else it }
+        updateLayers(
+            _layers.value.map { if (it.id == layerId) it.copy(pan = clamped) else it },
+            markPresetModified = true
+        )
+    }
+
+    fun setLayerBreathSync(layerId: String, enabled: Boolean) {
+        cancelCrossfade()
+        updateLayers(
+            _layers.value.map { if (it.id == layerId) it.copy(breathSync = enabled) else it },
+            markPresetModified = true
+        )
+    }
+
+    fun setBreathingEnvelope(gain: Float) {
+        val clamped = gain.coerceIn(0.25f, 1.10f)
+        if (abs(clamped - breathingEnvelope) > 0.005f) {
+            breathingEnvelope = clamped
+            if (_isPlaying.value && _layers.value.any { it.breathSync && it.type == SoundType.LOCAL_AUDIO }) {
+                syncLocalAudio()
+            }
+        }
+    }
+
+    fun resetBreathingEnvelope() {
+        if (abs(breathingEnvelope - 1f) > 0.002f) {
+            breathingEnvelope = 1f
+            if (_isPlaying.value && _layers.value.any { it.breathSync && it.type == SoundType.LOCAL_AUDIO }) {
+                syncLocalAudio()
+            }
+        }
+    }
+
     fun toggleLayerMute(layerId: String) {
+        cancelCrossfade()
         updateLayers(
             _layers.value.map { if (it.id == layerId) it.copy(isMuted = !it.isMuted) else it },
             markPresetModified = true
@@ -526,6 +660,7 @@ class SomniaAudioEngine(
     }
 
     fun updateBinauralSettings(layerId: String, settings: BinauralSettings) {
+        cancelCrossfade()
         val clamped = settings.clamped()
         updateLayers(
             _layers.value.map { if (it.id == layerId) it.copy(binaural = clamped) else it },
@@ -534,6 +669,7 @@ class SomniaAudioEngine(
     }
 
     fun updateAmbientParameters(layerId: String, params: AmbientParameters) {
+        cancelCrossfade()
         val clamped = AmbientParameters(
             primary = params.primary.coerceIn(0f, 1f),
             secondary = params.secondary.coerceIn(0f, 1f)
@@ -545,6 +681,7 @@ class SomniaAudioEngine(
     }
 
     fun removeLayer(layerId: String) {
+        cancelCrossfade()
         val updated = _layers.value.filterNot { it.id == layerId }
         updateLayers(updated, markPresetModified = true)
         if (updated.isEmpty()) {
@@ -557,6 +694,7 @@ class SomniaAudioEngine(
     }
 
     fun clearAllLayers() {
+        cancelCrossfade()
         _layers.value = emptyList()
         _activePresetId.value = null
         _activePresetName.value = null
@@ -565,7 +703,12 @@ class SomniaAudioEngine(
         schedulePersistSnapshot()
     }
 
-    fun loadPreset(preset: MixPreset, autoPlay: Boolean = true): Boolean {
+    fun loadPreset(
+        preset: MixPreset,
+        autoPlay: Boolean = true,
+        allowCrossfade: Boolean = true,
+        startDefaultTimerIfIdle: Boolean = true
+    ): Boolean {
         var hadMissingLocal = false
         val preparedLayers = preset.layers.map { spec ->
             val freshId = UUID.randomUUID().toString()
@@ -591,15 +734,33 @@ class SomniaAudioEngine(
             }
         }
 
-        _activePresetId.value = preset.id
-        _activePresetName.value = preset.name
-        _isPresetModified.value = false
-        updateLayers(preparedLayers, markPresetModified = false)
+        val shouldCrossfade = allowCrossfade &&
+            _isPlaying.value &&
+            currentSettings.smoothCrossfadeEnabled &&
+            _layers.value.isNotEmpty() &&
+            preparedLayers.isNotEmpty()
 
-        if (autoPlay && preparedLayers.isNotEmpty()) {
-            play()
+        if (shouldCrossfade) {
+            crossfadeToLayers(
+                newLayers = preparedLayers,
+                presetId = preset.id,
+                presetName = preset.name,
+                markPresetModified = false
+            )
         } else {
-            startOrUpdateService()
+            crossfadeJob?.cancel()
+            crossfadeJob = null
+            crossfadeMultiplier = 1f
+            _activePresetId.value = preset.id
+            _activePresetName.value = preset.name
+            _isPresetModified.value = false
+            updateLayers(preparedLayers, markPresetModified = false)
+
+            if (autoPlay && preparedLayers.isNotEmpty() && !_isPlaying.value) {
+                play(startDefaultTimerIfIdle = startDefaultTimerIfIdle)
+            } else {
+                startOrUpdateService()
+            }
         }
         return !hadMissingLocal
     }
@@ -618,6 +779,7 @@ class SomniaAudioEngine(
      * Returns true if a non-empty previous mix was replaced (enabling Undo).
      */
     fun generateSurpriseMix(): Boolean {
+        cancelCrossfade()
         val previousLayers = _layers.value
         val hadPrevious = previousLayers.isNotEmpty()
         undoSurpriseSnapshot = if (hadPrevious) {
@@ -652,6 +814,7 @@ class SomniaAudioEngine(
     }
 
     private fun restoreMixSnapshot(snapshot: PersistedMixSnapshot, autoPlay: Boolean) {
+        cancelCrossfade()
         val restoredLayers = snapshot.layers.map { spec ->
             if (spec.type == SoundType.LOCAL_AUDIO && spec.localTrack != null) {
                 val readable = localAudioBrowserRepository.isUriReadable(spec.localTrack.uriString)
@@ -708,10 +871,68 @@ class SomniaAudioEngine(
         ExternalControlsUpdater.notifyAll(context)
     }
 
+    fun startStagedSleepSchedule(config: StagedSleepConfig, stage2Label: String? = null) {
+        focusTimerController.cancel()
+        sleepTimerController.startStaged(config, currentSettings.fadeDurationSeconds, stage2Label)
+        if (!_isPlaying.value && _layers.value.isNotEmpty()) {
+            play()
+        } else {
+            startOrUpdateService()
+            ExternalControlsUpdater.notifyAll(context)
+        }
+    }
+
     fun cancelSleepTimer() {
         sleepTimerController.cancel()
         startOrUpdateService()
         ExternalControlsUpdater.notifyAll(context)
+    }
+
+    private fun handleStagedSleepTransition(config: StagedSleepConfig) {
+        scope.launch {
+            when (config.targetType) {
+                StageTransitionTarget.PRESET -> {
+                    val targetId = config.stage2PresetId
+                    if (!targetId.isNullOrBlank()) {
+                        presetRepository.findPresetById(targetId)?.let { preset ->
+                            loadPreset(preset, autoPlay = true, startDefaultTimerIfIdle = false)
+                        }
+                    }
+                }
+                StageTransitionTarget.BINAURAL_SHIFT -> {
+                    cancelCrossfade()
+                    val targetBinaural = BinauralSettings(
+                        leftHz = config.stage2BinauralLeftHz,
+                        rightHz = config.stage2BinauralRightHz
+                    ).clamped()
+                    val current = _layers.value
+                    val hasBinaural = current.any { it.type == SoundType.BINAURAL_BEATS }
+                    val updated = if (hasBinaural) {
+                        current.map { layer ->
+                            if (layer.type == SoundType.BINAURAL_BEATS) {
+                                layer.copy(binaural = targetBinaural, isMuted = false)
+                            } else {
+                                layer
+                            }
+                        }
+                    } else {
+                        current + SoundLayer(
+                            id = UUID.randomUUID().toString(),
+                            type = SoundType.BINAURAL_BEATS,
+                            name = SoundType.BINAURAL_BEATS.defaultName,
+                            volume = 0.38f,
+                            binaural = targetBinaural
+                        )
+                    }
+                    updateLayers(updated, markPresetModified = true)
+                    if (!_isPlaying.value && updated.isNotEmpty()) {
+                        play(startDefaultTimerIfIdle = false)
+                    }
+                }
+            }
+            startOrUpdateService()
+            ExternalControlsUpdater.notifyAll(context)
+        }
     }
 
     fun startFocusTimer(config: FocusConfig) {
@@ -743,6 +964,99 @@ class SomniaAudioEngine(
         focusTimerController.cancel()
         startOrUpdateService()
         ExternalControlsUpdater.notifyAll(context)
+    }
+
+    private fun crossfadeToLayers(
+        newLayers: List<SoundLayer>,
+        presetId: String?,
+        presetName: String?,
+        markPresetModified: Boolean
+    ) {
+        crossfadeJob?.cancel()
+        val halfMs = ((currentSettings.crossfadeSeconds.coerceIn(1, 5) * 1000L) / 2L).coerceIn(350L, 2000L)
+        val steps = (halfMs / 40L).toInt().coerceAtLeast(6)
+        crossfadeJob = scope.launch {
+            val startGain = crossfadeMultiplier.coerceIn(0.15f, 1f)
+            for (s in 1..steps) {
+                if (!_isPlaying.value) {
+                    crossfadeMultiplier = 1f
+                    break
+                }
+                val t = s.toFloat() / steps.toFloat()
+                crossfadeMultiplier = (startGain * (1f - t * 0.85f)).coerceIn(0.15f, 1f)
+                syncLocalAudio()
+                delay(40L)
+            }
+            _activePresetId.value = presetId
+            _activePresetName.value = presetName
+            _isPresetModified.value = markPresetModified
+            updateLayers(newLayers, markPresetModified = markPresetModified)
+
+            for (s in 1..steps) {
+                if (!_isPlaying.value) {
+                    crossfadeMultiplier = 1f
+                    break
+                }
+                val t = s.toFloat() / steps.toFloat()
+                crossfadeMultiplier = (0.15f + 0.85f * t).coerceIn(0.15f, 1f)
+                syncLocalAudio()
+                delay(40L)
+            }
+            crossfadeMultiplier = 1f
+            syncLocalAudio()
+        }
+    }
+
+    private fun animateDuckTo(target: Float) {
+        duckJob?.cancel()
+        val clampedTarget = target.coerceIn(0.1f, 1f)
+        duckJob = scope.launch {
+            val start = duckMultiplier
+            if (abs(start - clampedTarget) < 0.01f) {
+                duckMultiplier = clampedTarget
+                syncLocalAudio()
+                return@launch
+            }
+            val steps = 16
+            for (s in 1..steps) {
+                val frac = s.toFloat() / steps.toFloat()
+                duckMultiplier = start + (clampedTarget - start) * frac
+                syncLocalAudio()
+                delay(28L)
+            }
+            duckMultiplier = clampedTarget
+            syncLocalAudio()
+        }
+    }
+
+    private fun recordActiveSessionIfMeaningful(type: SessionInsightType, completedFully: Boolean) {
+        val repo = sessionHistoryRepository ?: return
+        val startedAt = playbackStartedAtMs ?: return
+        playbackStartedAtMs = null
+        val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+        val durationMin = (elapsedMs / 60_000L).toInt()
+        val minRequired = if (completedFully) 1 else 2
+        if (durationMin < minRequired) return
+
+        val localized = localizedContext()
+        val currentLayers = _layers.value
+        val mixLabel = PlaybackLabelFormatter.buildLocalizedPlaybackTitle(
+            context = localized,
+            presetId = _activePresetId.value,
+            presetName = _activePresetName.value,
+            isPresetModified = _isPresetModified.value,
+            layers = currentLayers,
+            fallbackAppName = localized.getString(R.string.app_name)
+        )
+        scope.launch {
+            repo.recordSession(
+                type = type,
+                startedAtEpochMs = startedAt,
+                durationMinutes = durationMin,
+                mixLabel = mixLabel,
+                completedFully = completedFully
+            )
+        }
     }
 
     private fun markLocalLayerUnavailable(layerId: String, @StringRes reasonRes: Int) {
@@ -785,9 +1099,15 @@ class SomniaAudioEngine(
             playFadeMultiplier *
                 duckMultiplier *
                 timerFadeMultiplier *
-                gentleFadeMultiplier
+                gentleFadeMultiplier *
+                crossfadeMultiplier
             ).coerceIn(0f, 1f)
-        localAudioController.sync(_layers.value, _isPlaying.value, effectiveMaster)
+        localAudioController.sync(
+            layers = _layers.value,
+            isPlaying = _isPlaying.value,
+            masterGain = effectiveMaster,
+            breathingEnvelope = breathingEnvelope
+        )
     }
 
     private fun ensureSynthThreadIfNeeded(currentLayers: List<SoundLayer>) {
@@ -866,7 +1186,8 @@ class SomniaAudioEngine(
                         playFadeMultiplier *
                             duckMultiplier *
                             timerFadeMultiplier *
-                            gentleFadeMultiplier
+                            gentleFadeMultiplier *
+                            crossfadeMultiplier
                         ).coerceIn(0f, 1f)
                     val baseFadeCoeff = when {
                         currentSettings.fadeDurationSeconds <= 2 -> 0.0028f
@@ -881,7 +1202,8 @@ class SomniaAudioEngine(
                         targetMasterGain = targetMaster,
                         fadeCoeff = fadeCoeff,
                         masterWarmth = currentSettings.masterWarmth,
-                        organicDrift = currentSettings.organicDrift
+                        organicDrift = currentSettings.organicDrift,
+                        breathingEnvelope = breathingEnvelope
                     )
                     val written = track.write(pcmBuffer, 0, pcmBuffer.size)
                     if (written < 0) break

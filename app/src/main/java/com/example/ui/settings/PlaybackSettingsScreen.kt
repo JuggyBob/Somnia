@@ -62,6 +62,12 @@ import java.util.Calendar
 
 private val TimerDefaultOptions = listOf(0, 15, 30, 45, 60, 90)
 private val BedtimeFadeInOptions = listOf(15, 30, 60, 90)
+private val SunriseFadeInOptions = listOf(30, 60, 120, 180, 300)
+
+private enum class NotificationPermissionTarget {
+    BEDTIME,
+    SUNRISE
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +81,10 @@ fun PlaybackSettingsScreen(
     onBedtimeTimeChange: (Int, Int) -> Unit,
     onBedtimeFadeInSecondsChange: (Int) -> Unit,
     onBedtimePresetIdChange: (String?) -> Unit,
+    onSunriseAlarmEnabledChange: (Boolean) -> Unit = {},
+    onSunriseTimeChange: (Int, Int) -> Unit = { _, _ -> },
+    onSunriseFadeInSecondsChange: (Int) -> Unit = {},
+    onSunrisePresetIdChange: (String?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -83,12 +93,22 @@ fun PlaybackSettingsScreen(
     var showFadeInDialog by remember { mutableStateOf(false) }
     var showPresetDialog by remember { mutableStateOf(false) }
 
+    var showSunriseTimePickerDialog by remember { mutableStateOf(false) }
+    var showSunriseFadeInDialog by remember { mutableStateOf(false) }
+    var showSunrisePresetDialog by remember { mutableStateOf(false) }
+    var pendingPermTarget by remember { mutableStateOf<NotificationPermissionTarget?>(null) }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            onBedtimeReminderEnabledChange(true)
+            when (pendingPermTarget) {
+                NotificationPermissionTarget.BEDTIME -> onBedtimeReminderEnabledChange(true)
+                NotificationPermissionTarget.SUNRISE -> onSunriseAlarmEnabledChange(true)
+                null -> Unit
+            }
         }
+        pendingPermTarget = null
     }
 
     val is24Hour = DateFormat.is24HourFormat(context)
@@ -99,9 +119,21 @@ fun PlaybackSettingsScreen(
         }
         DateFormat.getTimeFormat(context).format(cal.time)
     }
+    val formattedSunriseTime = remember(settings.sunriseHour, settings.sunriseMinute, context) {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, settings.sunriseHour)
+            set(Calendar.MINUTE, settings.sunriseMinute)
+        }
+        DateFormat.getTimeFormat(context).format(cal.time)
+    }
 
     val selectedBedtimePresetName = availablePresets
         .firstOrNull { it.id == settings.bedtimePresetId }
+        ?.localizedName()
+        ?: stringResource(R.string.bedtime_preset_current_mix)
+
+    val selectedSunrisePresetName = availablePresets
+        .firstOrNull { it.id == settings.sunrisePresetId }
         ?.localizedName()
         ?: stringResource(R.string.bedtime_preset_current_mix)
 
@@ -184,6 +216,7 @@ fun PlaybackSettingsScreen(
                                     Manifest.permission.POST_NOTIFICATIONS
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (!hasPerm) {
+                                    pendingPermTarget = NotificationPermissionTarget.BEDTIME
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
                                     onBedtimeReminderEnabledChange(true)
@@ -224,6 +257,72 @@ fun PlaybackSettingsScreen(
                             valueSummary = selectedBedtimePresetName,
                             onClick = { showPresetDialog = true },
                             testTag = "settings_bedtime_preset_row"
+                        )
+                    }
+                }
+
+                item(key = "sunrise_section_header") {
+                    Text(
+                        text = stringResource(R.string.sunrise_section_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
+                    )
+                }
+
+                item(key = "sunrise_toggle") {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.sunrise_alarm_title),
+                        subtitle = stringResource(R.string.sunrise_alarm_desc),
+                        checked = settings.sunriseAlarmEnabled,
+                        onCheckedChange = { wantEnabled ->
+                            if (wantEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!hasPerm) {
+                                    pendingPermTarget = NotificationPermissionTarget.SUNRISE
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onSunriseAlarmEnabledChange(true)
+                                }
+                            } else {
+                                onSunriseAlarmEnabledChange(wantEnabled)
+                            }
+                        },
+                        testTag = "switch_sunrise_alarm"
+                    )
+                }
+
+                if (settings.sunriseAlarmEnabled) {
+                    item(key = "sunrise_time") {
+                        SettingsActionRow(
+                            title = stringResource(R.string.sunrise_time_label),
+                            valueSummary = formattedSunriseTime,
+                            onClick = { showSunriseTimePickerDialog = true },
+                            testTag = "settings_sunrise_time_row"
+                        )
+                    }
+
+                    item(key = "sunrise_fade_in") {
+                        SettingsActionRow(
+                            title = stringResource(R.string.sunrise_fade_in_label),
+                            valueSummary = stringResource(
+                                R.string.settings_fade_seconds_short,
+                                settings.sunriseFadeInSeconds
+                            ),
+                            onClick = { showSunriseFadeInDialog = true },
+                            testTag = "settings_sunrise_fade_row"
+                        )
+                    }
+
+                    item(key = "sunrise_preset") {
+                        SettingsActionRow(
+                            title = stringResource(R.string.sunrise_preset_label),
+                            valueSummary = selectedSunrisePresetName,
+                            onClick = { showSunrisePresetDialog = true },
+                            testTag = "settings_sunrise_preset_row"
                         )
                     }
                 }
@@ -428,6 +527,158 @@ fun PlaybackSettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showPresetDialog = false }) {
+                    Text(stringResource(R.string.presets_cancel))
+                }
+            }
+        )
+    }
+
+    if (showSunriseTimePickerDialog) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = settings.sunriseHour,
+            initialMinute = settings.sunriseMinute,
+            is24Hour = is24Hour
+        )
+        AlertDialog(
+            onDismissRequest = { showSunriseTimePickerDialog = false },
+            title = { Text(stringResource(R.string.sunrise_time_label)) },
+            text = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    TimePicker(state = timePickerState)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSunriseTimePickerDialog = false
+                        onSunriseTimeChange(timePickerState.hour, timePickerState.minute)
+                    }
+                ) {
+                    Text(stringResource(R.string.action_apply))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSunriseTimePickerDialog = false }) {
+                    Text(stringResource(R.string.presets_cancel))
+                }
+            }
+        )
+    }
+
+    if (showSunriseFadeInDialog) {
+        AlertDialog(
+            onDismissRequest = { showSunriseFadeInDialog = false },
+            title = { Text(stringResource(R.string.sunrise_fade_in_label)) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    SunriseFadeInOptions.forEach { secs ->
+                        val selected = settings.sunriseFadeInSeconds == secs
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showSunriseFadeInDialog = false
+                                    onSunriseFadeInSecondsChange(secs)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    showSunriseFadeInDialog = false
+                                    onSunriseFadeInSecondsChange(secs)
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = pluralStringResource(R.plurals.settings_seconds_plural, secs, secs),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSunriseFadeInDialog = false }) {
+                    Text(stringResource(R.string.presets_cancel))
+                }
+            }
+        )
+    }
+
+    if (showSunrisePresetDialog) {
+        AlertDialog(
+            onDismissRequest = { showSunrisePresetDialog = false },
+            title = { Text(stringResource(R.string.sunrise_preset_label)) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                showSunrisePresetDialog = false
+                                onSunrisePresetIdChange(null)
+                            }
+                            .padding(horizontal = 4.dp, vertical = 10.dp)
+                    ) {
+                        RadioButton(
+                            selected = settings.sunrisePresetId == null,
+                            onClick = {
+                                showSunrisePresetDialog = false
+                                onSunrisePresetIdChange(null)
+                            }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.bedtime_preset_current_mix),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                    availablePresets.forEach { preset ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showSunrisePresetDialog = false
+                                    onSunrisePresetIdChange(preset.id)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                        ) {
+                            RadioButton(
+                                selected = settings.sunrisePresetId == preset.id,
+                                onClick = {
+                                    showSunrisePresetDialog = false
+                                    onSunrisePresetIdChange(preset.id)
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = preset.localizedName(),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSunrisePresetDialog = false }) {
                     Text(stringResource(R.string.presets_cancel))
                 }
             }

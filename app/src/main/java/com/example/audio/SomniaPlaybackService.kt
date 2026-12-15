@@ -99,6 +99,7 @@ class SomniaPlaybackService : Service() {
         const val ACTION_PLAY_PAUSE = "com.example.action.PLAY_PAUSE"
         const val ACTION_STOP = "com.example.action.STOP"
         const val ACTION_GENTLE_FADE_IN = "com.example.action.GENTLE_FADE_IN"
+        const val ACTION_SUNRISE_FADE_IN = "com.example.action.SUNRISE_FADE_IN"
         const val ACTION_LOAD_PRESET = "com.example.action.LOAD_PRESET"
         const val EXTRA_FADE_IN_SECONDS = "extra_fade_in_seconds"
         const val EXTRA_PRESET_ID = "extra_preset_id"
@@ -284,6 +285,7 @@ class SomniaPlaybackService : Service() {
                 }
             }
             ACTION_GENTLE_FADE_IN -> {
+                notificationManager.cancel(BedtimeReminderReceiver.NOTIFICATION_ID)
                 isStopping = false
                 val fadeSec = intent.getIntExtra(EXTRA_FADE_IN_SECONDS, 30)
                 val presetId = intent.getStringExtra(EXTRA_PRESET_ID)
@@ -291,6 +293,18 @@ class SomniaPlaybackService : Service() {
                 promoteToForeground(buildNotification(initialSnap.copy(isPlaying = true), localized))
                 serviceScope.launch {
                     audioEngine.startGentleFadeInSuspended(fadeInSeconds = fadeSec, presetId = presetId)
+                    syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
+                }
+            }
+            ACTION_SUNRISE_FADE_IN -> {
+                notificationManager.cancel(SunriseAlarmReceiver.NOTIFICATION_ID)
+                isStopping = false
+                val fadeSec = intent.getIntExtra(EXTRA_FADE_IN_SECONDS, 120)
+                val presetId = intent.getStringExtra(EXTRA_PRESET_ID)
+                val initialSnap = currentSnapshot(localized)
+                promoteToForeground(buildNotification(initialSnap.copy(isPlaying = true), localized))
+                serviceScope.launch {
+                    audioEngine.startSunriseFadeInSuspended(fadeInSeconds = fadeSec, presetId = presetId)
                     syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
                 }
             }

@@ -45,6 +45,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".audio.SunriseAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".audio.BedtimeBootReceiver"
             android:exported="false">
             <intent-filter>
