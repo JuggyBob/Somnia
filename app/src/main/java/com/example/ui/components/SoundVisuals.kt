@@ -22,28 +22,38 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DirectionsBoat
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Fireplace
 import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material.icons.rounded.Forest
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HolidayVillage
+import androidx.compose.material.icons.rounded.Landscape
+import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocalLaundryService
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Roofing
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material.icons.rounded.Subway
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tune
@@ -52,6 +62,7 @@ import androidx.compose.material.icons.rounded.Water
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.WbTwilight
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -106,6 +117,13 @@ fun soundTypeIcon(type: SoundType): ImageVector = when (type) {
     SoundType.NIGHT_AMBIENCE -> Icons.Rounded.Bedtime
     SoundType.POND_FROGS -> Icons.Rounded.NightsStay
     SoundType.SUMMER_CICADAS -> Icons.Rounded.WbTwilight
+    SoundType.RAIN_ON_TENT -> Icons.Rounded.HolidayVillage
+    SoundType.FOREST_MORNING -> Icons.Rounded.Forest
+    SoundType.MOUNTAIN_BREEZE -> Icons.Rounded.Landscape
+    SoundType.UNDERWATER -> Icons.Rounded.BubbleChart
+    SoundType.CAVE_DRIPPING -> Icons.Rounded.WaterDrop
+    SoundType.CAMPFIRE_NIGHT -> Icons.Rounded.Whatshot
+    SoundType.THUNDERSTORM -> Icons.Rounded.Thunderstorm
     SoundType.FIRE -> Icons.Rounded.LocalFireDepartment
     SoundType.PELLET_STOVE -> Icons.Rounded.Fireplace
     SoundType.FAN_HUM -> Icons.Rounded.AcUnit
@@ -116,9 +134,18 @@ fun soundTypeIcon(type: SoundType): ImageVector = when (type) {
     SoundType.AIRPLANE_CABIN -> Icons.Rounded.Flight
     SoundType.CAR_IN_RAIN -> Icons.Rounded.DirectionsCar
     SoundType.SPACESHIP_HUM -> Icons.Rounded.RocketLaunch
+    SoundType.CAT_PURRING -> Icons.Rounded.Pets
+    SoundType.VINYL_CRACKLE -> Icons.Rounded.Album
+    SoundType.COFFEE_SHOP -> Icons.Rounded.LocalCafe
+    SoundType.SAILING_BOAT -> Icons.Rounded.DirectionsBoat
+    SoundType.STEAM_RADIATOR -> Icons.Rounded.Fireplace
+    SoundType.SUBWAY_HUM -> Icons.Rounded.Subway
     SoundType.SINGING_BOWL -> Icons.Rounded.SelfImprovement
     SoundType.WIND_CHIMES -> Icons.Rounded.MusicNote
     SoundType.WARM_DRONE_PAD -> Icons.Rounded.BlurOn
+    SoundType.GLASS_HARP -> Icons.Rounded.Spa
+    SoundType.SOFT_FLUTE_DRONE -> Icons.Rounded.MusicNote
+    SoundType.TEMPLE_BELLS -> Icons.Rounded.NotificationsActive
     SoundType.BINAURAL_BEATS -> Icons.Rounded.Headphones
     SoundType.LOCAL_AUDIO -> Icons.Rounded.AudioFile
 }
@@ -141,7 +168,7 @@ fun layerSubtitle(layer: SoundLayer): String {
                 else -> stringResource(R.string.layer_subtitle_local_audio)
             }
         }
-        SoundType.DISTANT_THUNDER -> {
+        SoundType.DISTANT_THUNDER, SoundType.THUNDERSTORM -> {
             if (layer.ambient.secondary <= 0.01f) {
                 stringResource(R.string.layer_subtitle_rain_thunder_off)
             } else {

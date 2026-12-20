@@ -178,6 +178,55 @@ enum class SoundType(
         titleRes = R.string.sound_summer_cicadas_name,
         descriptionRes = R.string.sound_summer_cicadas_desc
     ),
+    RAIN_ON_TENT(
+        category = SoundCategory.NATURE,
+        defaultName = "Rain on Tent",
+        shortDescription = "Hollow nylon patter over a taut canvas shelter",
+        titleRes = R.string.sound_rain_on_tent_name,
+        descriptionRes = R.string.sound_rain_on_tent_desc
+    ),
+    FOREST_MORNING(
+        category = SoundCategory.NATURE,
+        defaultName = "Forest Morning",
+        shortDescription = "Soft woodland breeze with sparse gentle songbird whistles",
+        titleRes = R.string.sound_forest_morning_name,
+        descriptionRes = R.string.sound_forest_morning_desc
+    ),
+    MOUNTAIN_BREEZE(
+        category = SoundCategory.NATURE,
+        defaultName = "Mountain Breeze",
+        shortDescription = "Wide high-altitude air sweeping across open pine ridges",
+        titleRes = R.string.sound_mountain_breeze_name,
+        descriptionRes = R.string.sound_mountain_breeze_desc
+    ),
+    UNDERWATER(
+        category = SoundCategory.NATURE,
+        defaultName = "Underwater Drift",
+        shortDescription = "Deep muffled hydrophone wash with rising bubble pops",
+        titleRes = R.string.sound_underwater_name,
+        descriptionRes = R.string.sound_underwater_desc
+    ),
+    CAVE_DRIPPING(
+        category = SoundCategory.NATURE,
+        defaultName = "Cave Dripping",
+        shortDescription = "Quiet cavernous air resonance with echoed water drops",
+        titleRes = R.string.sound_cave_dripping_name,
+        descriptionRes = R.string.sound_cave_dripping_desc
+    ),
+    CAMPFIRE_NIGHT(
+        category = SoundCategory.NATURE,
+        defaultName = "Campfire Night",
+        shortDescription = "Crackling open-air fire blended with night breeze and crickets",
+        titleRes = R.string.sound_campfire_night_name,
+        descriptionRes = R.string.sound_campfire_night_desc
+    ),
+    THUNDERSTORM(
+        category = SoundCategory.NATURE,
+        defaultName = "Rolling Storm",
+        shortDescription = "Steady rainfall with frequent wide stereo thunder rolls",
+        titleRes = R.string.sound_thunderstorm_name,
+        descriptionRes = R.string.sound_thunderstorm_desc
+    ),
 
     // Cozy, Home & Travel Sounds (preserve existing enum names)
     FIRE(
@@ -250,6 +299,48 @@ enum class SoundType(
         titleRes = R.string.sound_spaceship_hum_name,
         descriptionRes = R.string.sound_spaceship_hum_desc
     ),
+    CAT_PURRING(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Cat Purring",
+        shortDescription = "Warm rhythmic inhale and exhale purr vibration",
+        titleRes = R.string.sound_cat_purring_name,
+        descriptionRes = R.string.sound_cat_purring_desc
+    ),
+    VINYL_CRACKLE(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Vinyl Crackle",
+        shortDescription = "Warm analog surface hiss with sparse dusty pops",
+        titleRes = R.string.sound_vinyl_crackle_name,
+        descriptionRes = R.string.sound_vinyl_crackle_desc
+    ),
+    COFFEE_SHOP(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Cozy Cafe",
+        shortDescription = "Soft low cafe murmur with rare distant ceramic clinks",
+        titleRes = R.string.sound_coffee_shop_name,
+        descriptionRes = R.string.sound_coffee_shop_desc
+    ),
+    SAILING_BOAT(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Sailboat Hull",
+        shortDescription = "Gentle water lapping beside a softly creaking wooden hull",
+        titleRes = R.string.sound_sailing_boat_name,
+        descriptionRes = R.string.sound_sailing_boat_desc
+    ),
+    STEAM_RADIATOR(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Steam Radiator",
+        shortDescription = "Warm gentle steam hiss with occasional cozy metal ticks",
+        titleRes = R.string.sound_steam_radiator_name,
+        descriptionRes = R.string.sound_steam_radiator_desc
+    ),
+    SUBWAY_HUM(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Night Subway",
+        shortDescription = "Deep cushioned tunnel rumble with smooth track pulse",
+        titleRes = R.string.sound_subway_hum_name,
+        descriptionRes = R.string.sound_subway_hum_desc
+    ),
 
     // Meditative & Harmonic Soundscapes
     SINGING_BOWL(
@@ -272,6 +363,27 @@ enum class SoundType(
         shortDescription = "Slow-breathing harmonic chord bed for deep calm",
         titleRes = R.string.sound_warm_drone_pad_name,
         descriptionRes = R.string.sound_warm_drone_pad_desc
+    ),
+    GLASS_HARP(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Glass Harp",
+        shortDescription = "Ethereal bowed-glass fifth and octave harmonics",
+        titleRes = R.string.sound_glass_harp_name,
+        descriptionRes = R.string.sound_glass_harp_desc
+    ),
+    SOFT_FLUTE_DRONE(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Soft Flute Drone",
+        shortDescription = "Breathy wooden flute air over a warm sustained fifth",
+        titleRes = R.string.sound_soft_flute_drone_name,
+        descriptionRes = R.string.sound_soft_flute_drone_desc
+    ),
+    TEMPLE_BELLS(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Temple Bells",
+        shortDescription = "Deep sparse bronze bell strikes with long shimmering decay",
+        titleRes = R.string.sound_temple_bells_name,
+        descriptionRes = R.string.sound_temple_bells_desc
     ),
 
     // Tones & Local Audio
@@ -441,6 +553,13 @@ fun defaultAmbientParameters(type: SoundType): AmbientParameters = when (type) {
     SoundType.NIGHT_AMBIENCE -> AmbientParameters(primary = 0.55f, secondary = 0.50f)
     SoundType.POND_FROGS -> AmbientParameters(primary = 0.55f, secondary = 0.50f)
     SoundType.SUMMER_CICADAS -> AmbientParameters(primary = 0.52f, secondary = 0.55f)
+    SoundType.RAIN_ON_TENT -> AmbientParameters(primary = 0.56f, secondary = 0.52f)
+    SoundType.FOREST_MORNING -> AmbientParameters(primary = 0.48f, secondary = 0.55f)
+    SoundType.MOUNTAIN_BREEZE -> AmbientParameters(primary = 0.52f, secondary = 0.48f)
+    SoundType.UNDERWATER -> AmbientParameters(primary = 0.55f, secondary = 0.48f)
+    SoundType.CAVE_DRIPPING -> AmbientParameters(primary = 0.52f, secondary = 0.62f)
+    SoundType.CAMPFIRE_NIGHT -> AmbientParameters(primary = 0.56f, secondary = 0.50f)
+    SoundType.THUNDERSTORM -> AmbientParameters(primary = 0.62f, secondary = 0.72f)
     SoundType.FIRE -> AmbientParameters(primary = 0.52f, secondary = 0.65f)
     SoundType.PELLET_STOVE -> AmbientParameters(primary = 0.58f, secondary = 0.55f)
     SoundType.FAN_HUM -> AmbientParameters(primary = 0.55f, secondary = 0.50f)
@@ -451,9 +570,18 @@ fun defaultAmbientParameters(type: SoundType): AmbientParameters = when (type) {
     SoundType.AIRPLANE_CABIN -> AmbientParameters(primary = 0.58f, secondary = 0.48f)
     SoundType.CAR_IN_RAIN -> AmbientParameters(primary = 0.52f, secondary = 0.58f)
     SoundType.SPACESHIP_HUM -> AmbientParameters(primary = 0.56f, secondary = 0.45f)
+    SoundType.CAT_PURRING -> AmbientParameters(primary = 0.50f, secondary = 0.62f)
+    SoundType.VINYL_CRACKLE -> AmbientParameters(primary = 0.54f, secondary = 0.46f)
+    SoundType.COFFEE_SHOP -> AmbientParameters(primary = 0.52f, secondary = 0.45f)
+    SoundType.SAILING_BOAT -> AmbientParameters(primary = 0.50f, secondary = 0.42f)
+    SoundType.STEAM_RADIATOR -> AmbientParameters(primary = 0.52f, secondary = 0.50f)
+    SoundType.SUBWAY_HUM -> AmbientParameters(primary = 0.56f, secondary = 0.48f)
     SoundType.SINGING_BOWL -> AmbientParameters(primary = 0.45f, secondary = 0.65f)
     SoundType.WIND_CHIMES -> AmbientParameters(primary = 0.48f, secondary = 0.60f)
     SoundType.WARM_DRONE_PAD -> AmbientParameters(primary = 0.50f, secondary = 0.58f)
+    SoundType.GLASS_HARP -> AmbientParameters(primary = 0.48f, secondary = 0.60f)
+    SoundType.SOFT_FLUTE_DRONE -> AmbientParameters(primary = 0.52f, secondary = 0.54f)
+    SoundType.TEMPLE_BELLS -> AmbientParameters(primary = 0.42f, secondary = 0.68f)
     else -> AmbientParameters()
 }
 

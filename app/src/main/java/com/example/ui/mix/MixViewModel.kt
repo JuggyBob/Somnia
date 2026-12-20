@@ -140,6 +140,8 @@ class MixViewModel(
 
     fun cancelFocusTimer() = audioEngine.cancelFocusTimer()
 
+    fun triggerLayerPreview(layerId: String) = audioEngine.triggerLayerPreview(layerId)
+
     fun playChimeCue(pitchHz: Double = 528.0) = audioEngine.playChimeCue(pitchHz)
 
     fun clearInsightsHistory() {

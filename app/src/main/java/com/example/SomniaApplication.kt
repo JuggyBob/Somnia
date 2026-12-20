@@ -13,6 +13,7 @@ import com.example.data.SessionHistoryRepository
 import com.example.data.SettingsRepository
 import com.example.data.SomniaDatabase
 import com.example.system.SomniaMixWidgetProvider
+import com.example.system.SomniaPresetsWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +48,7 @@ class SomniaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         SomniaMixWidgetProvider.register()
+        SomniaPresetsWidgetProvider.register()
         settingsRepository = SettingsRepository(this)
         appUpdateRepository = AppUpdateRepository()
         val database = Room.databaseBuilder(

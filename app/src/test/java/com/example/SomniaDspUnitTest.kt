@@ -157,12 +157,12 @@ class SomniaDspUnitTest {
         val locals = SoundType.entries.filter { it.category == SoundCategory.LOCAL }
 
         assertEquals(7, noises.size)
-        assertEquals(14, natures.size)
-        assertEquals(10, cozyTravel.size)
-        assertEquals(3, meditative.size)
+        assertEquals(21, natures.size)
+        assertEquals(16, cozyTravel.size)
+        assertEquals(6, meditative.size)
         assertEquals(1, tones.size)
         assertEquals(1, locals.size)
-        assertEquals(36, SoundType.entries.size)
+        assertEquals(52, SoundType.entries.size)
     }
 
     @Test
@@ -173,7 +173,11 @@ class SomniaDspUnitTest {
             SoundType.CLOCK_TICK,
             SoundType.SINGING_BOWL,
             SoundType.WIND_CHIMES,
-            SoundType.POND_FROGS
+            SoundType.POND_FROGS,
+            SoundType.TEMPLE_BELLS,
+            SoundType.CAVE_DRIPPING,
+            SoundType.FOREST_MORNING,
+            SoundType.GLASS_HARP
         )
         val chunkFrames = 4410 // 100ms at 44.1kHz
         val buffer = ShortArray(chunkFrames * 2)
@@ -771,19 +775,24 @@ class SomniaDspUnitTest {
     fun `surprise mix generator creates balanced non-clashing mixes and avoids immediate repeats`() {
         val rainGroup = setOf(
             SoundType.RAIN, SoundType.LIGHT_RAIN, SoundType.RAIN_ON_ROOF,
-            SoundType.HEAVY_DOWNPOUR, SoundType.CAR_IN_RAIN
+            SoundType.RAIN_ON_TENT, SoundType.HEAVY_DOWNPOUR, SoundType.CAR_IN_RAIN,
+            SoundType.THUNDERSTORM
         )
         val noiseGroup = setOf(
             SoundType.WHITE_NOISE, SoundType.PINK_NOISE, SoundType.BROWN_NOISE,
             SoundType.BLUE_NOISE, SoundType.VIOLET_NOISE, SoundType.GRAY_NOISE,
             SoundType.GREEN_NOISE
         )
-        val waterGroup = setOf(SoundType.FLOWING_STREAM, SoundType.WATERFALL, SoundType.OCEAN_WAVES)
-        val windGroup = setOf(SoundType.WIND, SoundType.BLIZZARD_WIND)
-        val hearthGroup = setOf(SoundType.FIRE, SoundType.PELLET_STOVE)
+        val waterGroup = setOf(
+            SoundType.FLOWING_STREAM, SoundType.WATERFALL, SoundType.OCEAN_WAVES,
+            SoundType.UNDERWATER, SoundType.SAILING_BOAT
+        )
+        val windGroup = setOf(SoundType.WIND, SoundType.BLIZZARD_WIND, SoundType.MOUNTAIN_BREEZE)
+        val hearthGroup = setOf(SoundType.FIRE, SoundType.PELLET_STOVE, SoundType.CAMPFIRE_NIGHT)
         val cabinGroup = setOf(
             SoundType.FAN_HUM, SoundType.WASHING_MACHINE, SoundType.TRAIN_CABIN,
-            SoundType.AIRPLANE_CABIN, SoundType.SPACESHIP_HUM
+            SoundType.SUBWAY_HUM, SoundType.AIRPLANE_CABIN, SoundType.SPACESHIP_HUM,
+            SoundType.STEAM_RADIATOR
         )
         val collisionGroups = listOf(rainGroup, noiseGroup, waterGroup, windGroup, hearthGroup, cabinGroup)
 
@@ -930,7 +939,17 @@ class SomniaDspUnitTest {
             val rms24 = kotlin.math.sqrt(sumSq24 / buf24.size)
             val rms44 = kotlin.math.sqrt(sumSq44 / buf44.size)
 
-            if (type !in setOf(SoundType.SINGING_BOWL, SoundType.WIND_CHIMES, SoundType.POND_FROGS, SoundType.DISTANT_THUNDER)) {
+            if (type !in setOf(
+                    SoundType.SINGING_BOWL,
+                    SoundType.WIND_CHIMES,
+                    SoundType.POND_FROGS,
+                    SoundType.DISTANT_THUNDER,
+                    SoundType.THUNDERSTORM,
+                    SoundType.TEMPLE_BELLS,
+                    SoundType.CAVE_DRIPPING,
+                    SoundType.FOREST_MORNING
+                )
+            ) {
                 assertTrue("Expected audible 24kHz output for $type ($rms24)", rms24 > 50.0)
                 val ratio = rms24 / rms44.coerceAtLeast(1.0)
                 assertTrue(
@@ -1027,13 +1046,16 @@ class SomniaDspUnitTest {
         val dippedSum = dippedBuf.sumOf { abs(it.toInt()).toLong() }
         assertTrue("Expected breath-synced layer to attenuate during exhale ($dippedSum vs $fullSum)", dippedSum < fullSum * 0.55)
 
+        val uSynthFull = AmbientSynthesizer(sampleRate = 24000)
+        val uSynthDipped = AmbientSynthesizer(sampleRate = 24000)
         val unsynced = listOf(SoundLayer(id = "breath_off", type = SoundType.PINK_NOISE, volume = 0.8f, breathSync = false))
-        val uFull = ShortArray(frames * 2)
-        val uDipped = ShortArray(frames * 2)
-        repeat(4) {
-            synthFull.renderFrames(uFull, frames, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 1.0f)
-            synthDipped.renderFrames(uDipped, frames, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 0.38f)
-        }
+        val uFull = ShortArray(24000 * 2)
+        val uDipped = ShortArray(24000 * 2)
+        // Warm up, then measure 1.0s average so pink noise low-end randomness averages out cleanly
+        uSynthFull.renderFrames(uFull, 24000, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 1.0f)
+        uSynthDipped.renderFrames(uDipped, 24000, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 0.38f)
+        uSynthFull.renderFrames(uFull, 24000, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 1.0f)
+        uSynthDipped.renderFrames(uDipped, 24000, unsynced, targetMasterGain = 1f, fadeCoeff = 0.3f, breathingEnvelope = 0.38f)
         val uFullSum = uFull.sumOf { abs(it.toInt()).toLong() }
         val uDippedSum = uDipped.sumOf { abs(it.toInt()).toLong() }
         val ratio = uDippedSum.toDouble() / uFullSum.coerceAtLeast(1L).toDouble()
@@ -1215,6 +1237,135 @@ class SomniaDspUnitTest {
         val defaultConfig = StagedSleepConfig()
         assertTrue(defaultConfig.stage2Minutes in listOf(0, 30, 60, 120))
         assertEquals(60, defaultConfig.stage2Minutes)
+    }
+
+    @Test
+    fun `distant thunder and rolling storm produce clearly audible thunder rumbles and immediate previews`() {
+        val sampleRate = 24000
+        val chunkFrames = 2400 // 100ms
+        val bufOn = ShortArray(chunkFrames * 2)
+        val bufOff = ShortArray(chunkFrames * 2)
+
+        for (type in listOf(SoundType.DISTANT_THUNDER, SoundType.THUNDERSTORM)) {
+            val synthOn = AmbientSynthesizer(sampleRate = sampleRate)
+            val synthOff = AmbientSynthesizer(sampleRate = sampleRate)
+            val layerOn = listOf(
+                SoundLayer(
+                    id = "${type.name}_on",
+                    type = type,
+                    volume = 0.85f,
+                    ambient = AmbientParameters(primary = 0.45f, secondary = 0.85f)
+                )
+            )
+            val layerOff = listOf(
+                SoundLayer(
+                    id = "${type.name}_off",
+                    type = type,
+                    volume = 0.85f,
+                    ambient = AmbientParameters(primary = 0.45f, secondary = 0f)
+                )
+            )
+
+            var maxPeakOn = 0
+            var maxPeakOff = 0
+            var totalRmsOn = 0.0
+            var totalRmsOff = 0.0
+            // Render 12 seconds so at least 1-2 thunder rolls occur
+            repeat(120) {
+                synthOn.renderFrames(bufOn, chunkFrames, layerOn, targetMasterGain = 1f, fadeCoeff = 0.1f)
+                synthOff.renderFrames(bufOff, chunkFrames, layerOff, targetMasterGain = 1f, fadeCoeff = 0.1f)
+                var sqOn = 0.0
+                var sqOff = 0.0
+                for (i in bufOn.indices) {
+                    val aOn = abs(bufOn[i].toInt())
+                    val aOff = abs(bufOff[i].toInt())
+                    if (aOn > maxPeakOn) maxPeakOn = aOn
+                    if (aOff > maxPeakOff) maxPeakOff = aOff
+                    sqOn += aOn.toDouble() * aOn.toDouble()
+                    sqOff += aOff.toDouble() * aOff.toDouble()
+                }
+                totalRmsOn += kotlin.math.sqrt(sqOn / bufOn.size)
+                totalRmsOff += kotlin.math.sqrt(sqOff / bufOff.size)
+            }
+            assertTrue(
+                "Expected $type thunder ON to exceed rain-only peak ($maxPeakOn vs $maxPeakOff)",
+                maxPeakOn > (maxPeakOff * 1.65).toInt()
+            )
+            assertTrue(
+                "Expected $type thunder ON to carry higher energy than rain-only ($totalRmsOn vs $totalRmsOff)",
+                totalRmsOn > totalRmsOff * 1.12
+            )
+        }
+
+        // Verify triggerLayerPreview fires an immediate thunder surge even right after start
+        val previewSynth = AmbientSynthesizer(sampleRate = sampleRate)
+        val previewLayer = listOf(
+            SoundLayer(
+                id = "thunder_preview_id",
+                type = SoundType.DISTANT_THUNDER,
+                volume = 0.85f,
+                ambient = AmbientParameters(primary = 0.35f, secondary = 0f)
+            )
+        )
+        // Warm up layer state, then fire preview
+        previewSynth.renderFrames(bufOff, chunkFrames, previewLayer, targetMasterGain = 1f, fadeCoeff = 0.25f)
+        var baselinePeak = 0
+        repeat(5) {
+            previewSynth.renderFrames(bufOff, chunkFrames, previewLayer, targetMasterGain = 1f, fadeCoeff = 0.25f)
+            for (s in bufOff) baselinePeak = maxOf(baselinePeak, abs(s.toInt()))
+        }
+        previewSynth.triggerLayerPreview("thunder_preview_id")
+        var previewPeak = 0
+        repeat(15) {
+            previewSynth.renderFrames(bufOn, chunkFrames, previewLayer, targetMasterGain = 1f, fadeCoeff = 0.25f)
+            for (s in bufOn) previewPeak = maxOf(previewPeak, abs(s.toInt()))
+        }
+        assertTrue(
+            "Expected preview trigger to fire immediate audible thunder rumble ($previewPeak vs baseline $baselinePeak)",
+            previewPeak > baselinePeak * 2
+        )
+    }
+
+    @Test
+    fun `color noise stereo width parameter smoothly widens L-R difference`() {
+        val frames = 4800
+        val narrowBuf = ShortArray(frames * 2)
+        val wideBuf = ShortArray(frames * 2)
+
+        val synthNarrow = AmbientSynthesizer(sampleRate = 24000)
+        val synthWide = AmbientSynthesizer(sampleRate = 24000)
+        val narrowLayer = listOf(
+            SoundLayer(
+                id = "pink_narrow",
+                type = SoundType.PINK_NOISE,
+                volume = 0.8f,
+                ambient = AmbientParameters(primary = 0.5f, secondary = 0f)
+            )
+        )
+        val wideLayer = listOf(
+            SoundLayer(
+                id = "pink_wide",
+                type = SoundType.PINK_NOISE,
+                volume = 0.8f,
+                ambient = AmbientParameters(primary = 0.5f, secondary = 1f)
+            )
+        )
+
+        repeat(4) {
+            synthNarrow.renderFrames(narrowBuf, frames, narrowLayer, targetMasterGain = 1f, fadeCoeff = 0.25f)
+            synthWide.renderFrames(wideBuf, frames, wideLayer, targetMasterGain = 1f, fadeCoeff = 0.25f)
+        }
+
+        var narrowDiff = 0L
+        var wideDiff = 0L
+        for (i in 0 until frames) {
+            narrowDiff += abs(narrowBuf[i * 2].toInt() - narrowBuf[i * 2 + 1].toInt())
+            wideDiff += abs(wideBuf[i * 2].toInt() - wideBuf[i * 2 + 1].toInt())
+        }
+        assertTrue(
+            "Expected wide stereo setting to produce larger L-R separation ($wideDiff vs $narrowDiff)",
+            wideDiff > narrowDiff * 2.5
+        )
     }
 }
 

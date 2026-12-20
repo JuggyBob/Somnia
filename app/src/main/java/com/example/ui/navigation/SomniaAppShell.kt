@@ -893,6 +893,7 @@ fun SomniaAppShell(
                 onToggleMute = { mixViewModel.toggleLayerMute(layer.id) },
                 onUpdateBinaural = { mixViewModel.updateBinaural(layer.id, it) },
                 onUpdateAmbient = { mixViewModel.updateAmbient(layer.id, it) },
+                onPreviewEvent = { mixViewModel.triggerLayerPreview(layer.id) },
                 onChangeLocalFile = {
                     detailLayerId = null
                     localAudioTargetLayerId = layer.id

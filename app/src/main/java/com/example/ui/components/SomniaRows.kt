@@ -1,7 +1,18 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,9 +41,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -45,6 +59,7 @@ import com.example.model.SoundType
 import com.example.model.localizedDescription
 import com.example.model.localizedName
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalExpressiveAnimations
 
 @Composable
 fun CategoryEntryCard(
@@ -215,6 +230,25 @@ fun SoundOptionRow(
 
             if (isFavorite != null && onToggleFavorite != null) {
                 val localizedSoundName = type.localizedName()
+                val expressive = LocalExpressiveAnimations.current
+                val starScale by animateFloatAsState(
+                    targetValue = if (isFavorite) 1.12f else 1f,
+                    animationSpec = if (expressive) {
+                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+                    } else {
+                        tween(80)
+                    },
+                    label = "favoriteStarScale"
+                )
+                val starTint by animateColorAsState(
+                    targetValue = if (isFavorite) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    },
+                    animationSpec = tween(if (expressive) 180 else 60),
+                    label = "favoriteStarTint"
+                )
                 IconButton(
                     onClick = onToggleFavorite,
                     modifier = Modifier.testTag("sound_favorite_${type.name.lowercase()}")
@@ -225,12 +259,13 @@ fun SoundOptionRow(
                             if (isFavorite) R.string.sound_favorite_remove_cd else R.string.sound_favorite_add_cd,
                             localizedSoundName
                         ),
-                        tint = if (isFavorite) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                        },
-                        modifier = Modifier.size(20.dp)
+                        tint = starTint,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer {
+                                scaleX = starScale
+                                scaleY = starScale
+                            }
                     )
                 }
             } else {
@@ -281,8 +316,39 @@ fun LabeledSliderControl(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val expressive = LocalExpressiveAnimations.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isDragging by interactionSource.collectIsDraggedAsState()
+    val badgeBg by animateColorAsState(
+        targetValue = if (isDragging) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f)
+        },
+        animationSpec = tween(durationMillis = if (expressive) 180 else 60),
+        label = "sliderBadgeBg"
+    )
+    val badgeTextColor by animateColorAsState(
+        targetValue = if (isDragging) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(durationMillis = if (expressive) 180 else 60),
+        label = "sliderBadgeText"
+    )
+    val badgeScale by animateFloatAsState(
+        targetValue = if (isDragging && expressive) 1.06f else 1f,
+        animationSpec = if (expressive) {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+        } else {
+            tween(60)
+        },
+        label = "sliderBadgeScale"
+    )
+
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -297,17 +363,50 @@ fun LabeledSliderControl(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
-                color = MaterialTheme.colorScheme.primary
-            )
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = badgeBg,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = badgeScale
+                    scaleY = badgeScale
+                }
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    if (expressive) {
+                        AnimatedContent(
+                            targetState = valueText,
+                            transitionSpec = {
+                                fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                            },
+                            label = "sliderValueText"
+                        ) { text ->
+                            Text(
+                                text = text,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                color = badgeTextColor,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = valueText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            color = badgeTextColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
         val sliderCd = stringResource(R.string.slider_value_cd, label, valueText)
         Slider(
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange,
+            interactionSource = interactionSource,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(testTag)

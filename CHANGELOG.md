@@ -4,6 +4,38 @@ All notable changes to Somnia will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-20
+
+Release highlights delivering a major procedural audio engine upgrade across all 34 existing soundscapes, a dedicated multi-stage Distant Thunder engine, 16 new ambient sounds (52 total), expressive per-control settings and animations, full 10-language localization, and two truly resizable home-screen widgets:
+
+### Added
+- **16 new procedural ambient sounds (`AmbientDspVoices`, `SoundType` — 52 total sounds across 6 categories):**
+  - **Nature & Weather (+7, 21 total):** Rain on Tent, Forest Morning, Mountain Breeze, Underwater Drift, Cave Dripping (with 2-tap stone echoes), Campfire Night, and Rolling Storm.
+  - **Cozy, Home & Travel (+6, 16 total):** Cat Purring, Vinyl Crackle, Cozy Cafe, Sailboat Hull, Steam Radiator, and Night Subway.
+  - **Meditative & Harmonic (+3, 6 total):** Glass Harp, Soft Flute Drone, and Temple Bells.
+- **Modular DSP helpers (`AmbientDspVoices.kt`):** Extracted `DspMath`, `LayerDspState`, `RenderSlot`, and `AmbientDspVoices` so the expanded 50-voice procedural engine remains clean, power-efficient, and rate-compensated across `24 kHz` and `44.1 kHz`.
+- **Interactive Preview Sound Event (`AmbientSynthesizer.triggerLayerPreview`, `SomniaAudioEngine`, `LayerDetailSheet`):** Added a **Preview sound event** button for 17 sparse/event soundscapes (including Distant Thunder, Rolling Storm, Singing Bowl, Wind Chimes, Temple Bells, Cave Dripping, Forest Morning, Pond Frogs, Pellet Stove, Clock Tick, Cozy Cafe, Sailboat Hull, Steam Radiator, Campfire Night, Underwater Drift, Vinyl Crackle, and Glass Harp) that auto-starts playback if paused and fires an immediate acoustic event.
+- **Color Noise Stereo Width Control (`AmbientSynthesizer`, `LayerDetailSheet`):** Added a **Stereo width** slider (`secondary` parameter) across all 7 color noises (White, Pink, Brown, Blue, Violet, Gray, and Green) for adjustable L/R spaciousness.
+- **Resizable Home-Screen Widgets (`SomniaMixWidgetProvider`, `SomniaPresetsWidgetProvider`, `SomniaWidgetRenderer`):**
+  - Upgraded **Somnia Mix** to resize fluidly across Compact (`2×1`), Wide (`4×1`), Medium (`4×2` with 3 preset pills), and Expanded (`4×3+` with 6-preset `3×2` launcher grid, Stop, Surprise, and Play/Pause).
+  - Added a second resizable **Somnia Presets** board widget (`2×2` 4-tile compact, `4×2` 6-tile grid, and `4×3+` expanded view).
+  - Both widgets feature a subtle nocturnal indigo gradient, highlighted active-preset pill border, `ACTION_SURPRISE_MIX` and `ACTION_STOP` actions, Android 12+ `SizeF` responsive `RemoteViews` mapping with API 24–30 `onAppWidgetOptionsChanged` fallback, `xml-v31` `previewLayout` definitions, and event-driven updates (`updatePeriodMillis="0"`).
+- **Control Animations & Active Feedback (`LayerDetailSheet`, `SoundLayerCard`, `SomniaRows`):** Added animated header icon halo pulse on event preview, `AnimatedVisibility` pan reset button, animated `MiniActiveWaveIndicator` bars on active sound layer cards, spring-animated favorite star toggling, and drag-reactive animated value pill badges on sliders (all honoring `LocalExpressiveAnimations`).
+- **Expanded Unit Test Coverage (`SomniaDspUnitTest`):** Updated category counts (`7+21+16+6+1+1 = 52`) and `SurpriseMixGenerator` collision groups, added dedicated **Distant Thunder** / **Rolling Storm** audibility and immediate-preview verification, added a color-noise **Stereo width** L/R decorrelation test, and expanded periodic/parity checks across all 50 procedural sounds + binaural beats (`42/42` JVM unit tests passing).
+
+### Changed
+- **Upgraded All 34 Existing Procedural Sounds (`AmbientSynthesizer`):** Added 3-voice overlapping droplet polyphony with pitch chirps (rain layers & stream), stereo swell offsets and receding foam lag (ocean waves), stereo-offset wind sweeps, dual-voice night crickets, out-of-phase cicada chorus, blade-pass fan whoosh, synchronized washing-machine tumble splashes, woody clock escapement clicks, dual detuned airplane turbines, beating singing-bowl partials, 3-voice wind chime polyphony, and breathing low-pass modulation on Warm Drone Pad.
+- **Service & Multi-Widget Coordination (`SomniaPlaybackService`, `ExternalControlsUpdater`, `SomniaApplication`):** Added `ACTION_SURPRISE_MIX` handling in `SomniaPlaybackService` and converted `ExternalControlsUpdater` to a `CopyOnWriteArrayList` so both widgets register and refresh independently.
+- **Curated Surprise Mix Generator (`SurpriseMixGenerator`):** Added the 16 new sounds across bed, complementary texture, and subtle accent pools with updated non-clashing collision groups.
+- **Staged Sleep Schedule Timeline UI (`SleepTimerSheet`):** Redesigned staged sleep setup into an intuitive two-step visual timeline with clearer Stage 1/Stage 2 cards and Hold vs. timed duration descriptions.
+- **Localization:** Added 64 new strings (645 total keys) cleanly translated and parity-verified across all 10 supported languages (`en`, `de`, `es`, `fr`, `hi`, `it`, `ja`, `pt-BR`, `ru`, `zh-Hans`).
+
+### Fixed
+- **Distant Thunder audibility:** Rebuilt the thunder synthesizer into a multi-stage engine (soft initial crack bandpass → boosted low-mid brown rumble → subtle sub-bass + 2nd-harmonic swell for small phone speakers → delayed stereo-mirrored horizon echo), shortened the initial strike delay to `1.1–1.9s`, and auto-triggered a rumble within `0.45s` when toggling thunder events on.
+- **Focus icon vertical alignment (`SleepTimerSheet`):** Centered the small Focus icon vertically inside the Sleep / Focus segmented button.
+- **Preview one-shot safety (`AmbientSynthesizer`):** Cleared `slot.previewRequested` after sample 0 of each rendered block so triggered previews fire cleanly once instead of re-triggering on every sample in the buffer.
+- **Breath Sync test isolation (`SomniaDspUnitTest`):** Isolated the unsynced layer check onto fresh synthesizer instances averaged over 1 second to eliminate pink-noise PRNG seed variance.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

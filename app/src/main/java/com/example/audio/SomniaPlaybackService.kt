@@ -101,6 +101,7 @@ class SomniaPlaybackService : Service() {
         const val ACTION_GENTLE_FADE_IN = "com.example.action.GENTLE_FADE_IN"
         const val ACTION_SUNRISE_FADE_IN = "com.example.action.SUNRISE_FADE_IN"
         const val ACTION_LOAD_PRESET = "com.example.action.LOAD_PRESET"
+        const val ACTION_SURPRISE_MIX = "com.example.action.SURPRISE_MIX"
         const val EXTRA_FADE_IN_SECONDS = "extra_fade_in_seconds"
         const val EXTRA_PRESET_ID = "extra_preset_id"
 
@@ -324,6 +325,16 @@ class SomniaPlaybackService : Service() {
                         }
                         syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
                     }
+                }
+            }
+            ACTION_SURPRISE_MIX -> {
+                isStopping = false
+                val initialSnap = currentSnapshot(localized)
+                promoteToForeground(buildNotification(initialSnap.copy(isPlaying = true), localized))
+                serviceScope.launch {
+                    audioEngine.awaitInitialRestore()
+                    audioEngine.generateSurpriseMix()
+                    syncForegroundWithCurrentState(localizedServiceContext(currentLanguage))
                 }
             }
             ACTION_PAUSE -> {

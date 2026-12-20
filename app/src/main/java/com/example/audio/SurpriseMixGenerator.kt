@@ -19,18 +19,27 @@ object SurpriseMixGenerator {
         SoundType.RAIN,
         SoundType.LIGHT_RAIN,
         SoundType.RAIN_ON_ROOF,
+        SoundType.RAIN_ON_TENT,
         SoundType.HEAVY_DOWNPOUR,
+        SoundType.THUNDERSTORM,
         SoundType.OCEAN_WAVES,
         SoundType.FLOWING_STREAM,
         SoundType.WATERFALL,
+        SoundType.UNDERWATER,
         SoundType.WIND,
         SoundType.BLIZZARD_WIND,
+        SoundType.MOUNTAIN_BREEZE,
+        SoundType.FOREST_MORNING,
         SoundType.FIRE,
+        SoundType.CAMPFIRE_NIGHT,
         SoundType.PELLET_STOVE,
         SoundType.TRAIN_CABIN,
+        SoundType.SUBWAY_HUM,
         SoundType.CAR_IN_RAIN,
         SoundType.AIRPLANE_CABIN,
-        SoundType.SPACESHIP_HUM
+        SoundType.SPACESHIP_HUM,
+        SoundType.SAILING_BOAT,
+        SoundType.COFFEE_SHOP
     )
 
     private val complementaryTextures = listOf(
@@ -43,30 +52,40 @@ object SurpriseMixGenerator {
         SoundType.POND_FROGS,
         SoundType.SUMMER_CICADAS,
         SoundType.DISTANT_THUNDER,
+        SoundType.CAVE_DRIPPING,
         SoundType.CLOCK_TICK,
         SoundType.FAN_HUM,
-        SoundType.WASHING_MACHINE
+        SoundType.WASHING_MACHINE,
+        SoundType.CAT_PURRING,
+        SoundType.VINYL_CRACKLE,
+        SoundType.STEAM_RADIATOR
     )
 
     private val subtleAccents = listOf(
         SoundType.SINGING_BOWL,
         SoundType.WIND_CHIMES,
         SoundType.WARM_DRONE_PAD,
+        SoundType.GLASS_HARP,
+        SoundType.SOFT_FLUTE_DRONE,
+        SoundType.TEMPLE_BELLS,
         SoundType.HEARTBEAT,
         SoundType.BINAURAL_BEATS
     )
 
     private fun collisionGroup(type: SoundType): String = when (type) {
         SoundType.RAIN, SoundType.LIGHT_RAIN, SoundType.RAIN_ON_ROOF,
-        SoundType.HEAVY_DOWNPOUR, SoundType.CAR_IN_RAIN -> "rain"
-        SoundType.WIND, SoundType.BLIZZARD_WIND -> "wind"
-        SoundType.FLOWING_STREAM, SoundType.WATERFALL, SoundType.OCEAN_WAVES -> "water"
+        SoundType.RAIN_ON_TENT, SoundType.HEAVY_DOWNPOUR, SoundType.CAR_IN_RAIN,
+        SoundType.THUNDERSTORM -> "rain"
+        SoundType.WIND, SoundType.BLIZZARD_WIND, SoundType.MOUNTAIN_BREEZE -> "wind"
+        SoundType.FLOWING_STREAM, SoundType.WATERFALL, SoundType.OCEAN_WAVES,
+        SoundType.UNDERWATER, SoundType.SAILING_BOAT -> "water"
         SoundType.WHITE_NOISE, SoundType.PINK_NOISE, SoundType.BROWN_NOISE,
         SoundType.BLUE_NOISE, SoundType.VIOLET_NOISE, SoundType.GRAY_NOISE,
         SoundType.GREEN_NOISE -> "noise"
         SoundType.FAN_HUM, SoundType.WASHING_MACHINE, SoundType.TRAIN_CABIN,
-        SoundType.AIRPLANE_CABIN, SoundType.SPACESHIP_HUM -> "cabin"
-        SoundType.FIRE, SoundType.PELLET_STOVE -> "hearth"
+        SoundType.SUBWAY_HUM, SoundType.AIRPLANE_CABIN, SoundType.SPACESHIP_HUM,
+        SoundType.STEAM_RADIATOR -> "cabin"
+        SoundType.FIRE, SoundType.PELLET_STOVE, SoundType.CAMPFIRE_NIGHT -> "hearth"
         else -> type.name
     }
 

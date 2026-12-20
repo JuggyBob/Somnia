@@ -508,6 +508,13 @@ class SomniaAudioEngine(
 
     fun stopFromNotification() = stop()
 
+    fun triggerLayerPreview(layerId: String) {
+        if (!_isPlaying.value) {
+            play()
+        }
+        synthesizer.triggerLayerPreview(layerId)
+    }
+
     fun playChimeCue(pitchHz: Double = 528.0) {
         if (synthRunning.get() && _isPlaying.value) {
             synthesizer.triggerChimeCue(pitchHz)

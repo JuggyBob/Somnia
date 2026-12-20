@@ -1,6 +1,11 @@
 package com.example.ui.mix
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -127,18 +132,21 @@ fun SoundLayerCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val iconBg by animateColorAsState(
+                    targetValue = when {
+                        isUnavailable -> MaterialTheme.colorScheme.errorContainer
+                        layer.isMuted -> MaterialTheme.colorScheme.surfaceContainerHighest
+                        else -> MaterialTheme.colorScheme.primaryContainer
+                    },
+                    animationSpec = tween(durationMillis = if (expressive) 200 else 60),
+                    label = "layerIconBg"
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            when {
-                                isUnavailable -> MaterialTheme.colorScheme.errorContainer
-                                layer.isMuted -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                else -> MaterialTheme.colorScheme.primaryContainer
-                            }
-                        )
+                        .background(iconBg)
                 ) {
                     Icon(
                         imageVector = if (isUnavailable) Icons.Rounded.ErrorOutline else soundTypeIcon(layer.type),
@@ -155,17 +163,26 @@ fun SoundLayerCard(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (layer.isMuted) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (layer.isMuted) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isActiveAudio && !isUnavailable && expressive) {
+                            MiniActiveWaveIndicator()
+                        }
+                    }
                     Text(
                         text = layerSubtitle(layer),
                         style = MaterialTheme.typography.bodySmall,
@@ -372,3 +389,66 @@ fun SoundLayerCard(
         }
     }
 }
+
+@Composable
+private fun MiniActiveWaveIndicator() {
+    val transition = rememberInfiniteTransition(label = "miniWave")
+    val h1 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(680, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bar1"
+    )
+    val h2 by transition.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 0.30f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(560, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bar2"
+    )
+    val h3 by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(760, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bar3"
+    )
+    val barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier
+            .height(11.dp)
+            .padding(bottom = 1.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .height((10f * h1).dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(barColor)
+        )
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .height((10f * h2).dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(barColor)
+        )
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .height((10f * h3).dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(barColor)
+        )
+    }
+}
+
