@@ -122,6 +122,7 @@ class LocalAudioController(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
             )
+            player.setWakeMode(context.applicationContext, android.os.PowerManager.PARTIAL_WAKE_LOCK)
             player.isLooping = true
             player.setOnPreparedListener { mp ->
                 synchronized(this) {

@@ -54,6 +54,12 @@ class SettingsViewModel(
         initialValue = AppSettings()
     )
 
+    val hasCompletedOnboarding: StateFlow<Boolean?> = repository.hasCompletedOnboardingFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
+
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
@@ -216,6 +222,10 @@ class SettingsViewModel(
 
     fun setNightClockTint(tint: NightClockTint) {
         viewModelScope.launch { repository.setNightClockTint(tint) }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch { repository.setHasCompletedOnboarding(true) }
     }
 
     class Factory(

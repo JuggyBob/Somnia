@@ -146,6 +146,36 @@ fun soundTypeIcon(type: SoundType): ImageVector = when (type) {
     SoundType.GLASS_HARP -> Icons.Rounded.Spa
     SoundType.SOFT_FLUTE_DRONE -> Icons.Rounded.MusicNote
     SoundType.TEMPLE_BELLS -> Icons.Rounded.NotificationsActive
+    SoundType.PULSED_PINK_NOISE -> Icons.Rounded.Waves
+    SoundType.DEEP_BROWN_RUMBLE -> Icons.Rounded.GraphicEq
+    SoundType.SOFT_VELVET_NOISE -> Icons.Rounded.BlurOn
+    SoundType.WARM_AMBER_NOISE -> Icons.Rounded.WbTwilight
+    SoundType.SLEEP_FAN_NOISE -> Icons.Rounded.Air
+    SoundType.RAIN_ON_LEAVES -> Icons.Rounded.Eco
+    SoundType.RAIN_ON_WINDOW -> Icons.Rounded.WaterDrop
+    SoundType.MISTY_WATERFALL -> Icons.Rounded.Water
+    SoundType.GLACIER_STREAM -> Icons.Rounded.AcUnit
+    SoundType.GENTLE_SURF -> Icons.Rounded.Waves
+    SoundType.NIGHT_FOREST -> Icons.Rounded.Forest
+    SoundType.DESERT_WIND -> Icons.Rounded.Landscape
+    SoundType.CEDAR_GROVE -> Icons.Rounded.Forest
+    SoundType.EVENING_MEADOW -> Icons.Rounded.NightsStay
+    SoundType.SNOWFALL_NIGHT -> Icons.Rounded.AcUnit
+    SoundType.WOMB_AMBIENCE -> Icons.Rounded.Favorite
+    SoundType.BOX_FAN -> Icons.Rounded.Air
+    SoundType.AIR_PURIFIER -> Icons.Rounded.Air
+    SoundType.SOFT_HUMIDIFIER -> Icons.Rounded.WaterDrop
+    SoundType.LIBRARY_QUIET -> Icons.Rounded.MenuBook
+    SoundType.SLEEPER_TRAIN -> Icons.Rounded.Train
+    SoundType.DISTANT_HARBOR -> Icons.Rounded.DirectionsBoat
+    SoundType.DELTA_ISOCHRONIC -> Icons.Rounded.Equalizer
+    SoundType.THETA_ISOCHRONIC -> Icons.Rounded.Equalizer
+    SoundType.SCHUMANN_RESONANCE -> Icons.Rounded.Spa
+    SoundType.BREATH_WAVE_PACER -> Icons.Rounded.SelfImprovement
+    SoundType.CELLO_DRONE -> Icons.Rounded.MusicNote
+    SoundType.TANPURA_DRONE -> Icons.Rounded.MusicNote
+    SoundType.LOW_OM_HUM -> Icons.Rounded.SelfImprovement
+    SoundType.SOLFEGGIO_DRIFT -> Icons.Rounded.BlurOn
     SoundType.BINAURAL_BEATS -> Icons.Rounded.Headphones
     SoundType.LOCAL_AUDIO -> Icons.Rounded.AudioFile
 }
@@ -178,6 +208,18 @@ fun layerSubtitle(layer: SoundLayer): String {
         SoundType.HEARTBEAT -> {
             val bpm = (45f + layer.ambient.primary.coerceIn(0f, 1f) * 35f).roundToInt()
             stringResource(R.string.ambient_bpm_value, bpm)
+        }
+        SoundType.WOMB_AMBIENCE -> {
+            val bpm = (52f + layer.ambient.primary.coerceIn(0f, 1f) * 24f).roundToInt()
+            stringResource(R.string.ambient_bpm_value, bpm)
+        }
+        SoundType.DELTA_ISOCHRONIC -> {
+            val hz = formatHz(1f + layer.ambient.primary.coerceIn(0f, 1f) * 3f)
+            stringResource(R.string.ambient_pulse_hz_value, hz)
+        }
+        SoundType.THETA_ISOCHRONIC -> {
+            val hz = formatHz(4f + layer.ambient.primary.coerceIn(0f, 1f) * 4f)
+            stringResource(R.string.ambient_pulse_hz_value, hz)
         }
         else -> layer.type.localizedDescription()
     }

@@ -78,6 +78,7 @@ class SomniaAudioEngine(
     private val _events = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
     val events: SharedFlow<UiText> = _events.asSharedFlow()
 
+    @Volatile
     private var currentSettings = AppSettings()
 
     @Volatile
@@ -1148,12 +1149,17 @@ class SomniaAudioEngine(
                 synthesizer = AmbientSynthesizer(sampleRate = sampleRate)
             }
 
-            // Large ~170ms blocks inside a ~512ms deep ring buffer cut audio thread wakeups ~7x
-            val framesPerBlock = 4096
+            // ~341ms blocks inside a ~2.4s deep ring buffer halve wakeups and JNI writes (~2.9/s vs ~5.9/s)
+            // for overnight battery efficiency while keeping ample cushion against screen-off throttling.
+            val framesPerBlock = 8192
             val blockBytes = framesPerBlock * 2 * 2
-            val bufferBytes = (blockBytes * 3).coerceAtLeast(minBufBytes * 4)
+            val targetBufferFrames = ((sampleRate * 2.4).toInt() + framesPerBlock - 1) / framesPerBlock * framesPerBlock
+            val desiredBufferBytes = (targetBufferFrames * 4)
+                .coerceAtLeast(minBufBytes * 4)
+                .coerceAtLeast(blockBytes * 4)
+                .coerceAtMost(512 * 1024)
 
-            val track = try {
+            fun buildTrack(bytes: Int, preferPowerSaving: Boolean): AudioTrack {
                 val builder = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -1168,26 +1174,63 @@ class SomniaAudioEngine(
                             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                             .build()
                     )
-                    .setBufferSizeInBytes(bufferBytes)
+                    .setBufferSizeInBytes(bytes)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_POWER_SAVING)
+                    builder.setPerformanceMode(
+                        if (preferPowerSaving) AudioTrack.PERFORMANCE_MODE_POWER_SAVING
+                        else AudioTrack.PERFORMANCE_MODE_NONE
+                    )
                 }
-                builder.build()
+                return builder.build()
+            }
+
+            var track = try {
+                try {
+                    buildTrack(desiredBufferBytes, preferPowerSaving = true)
+                } catch (_: Exception) {
+                    buildTrack((minBufBytes * 4).coerceAtLeast(blockBytes * 3), preferPowerSaving = false)
+                }
             } catch (_: Exception) {
                 synthRunning.set(false)
                 _events.tryEmit(UiText.Resource(R.string.mix_audio_init_error))
                 return@Thread
             }
 
+            // Some OEM deep-buffer routes ignore large buffer sizes and return a tiny buffer that starves when screen turns off.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && track.bufferSizeInFrames < framesPerBlock * 3) {
+                runCatching {
+                    val fallback = buildTrack(desiredBufferBytes, preferPowerSaving = false)
+                    if (fallback.bufferSizeInFrames > track.bufferSizeInFrames) {
+                        track.release()
+                        track = fallback
+                    } else {
+                        fallback.release()
+                    }
+                }
+            }
+
+            // Hold a dedicated non-reference-counted partial wake lock directly inside the synth thread
+            // so audio synthesis never stalls during the gap before the foreground service acquires its lock.
+            val synthWakeLock = runCatching {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Somnia:SynthWakeLock")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.getOrNull()
+
             audioTrack = track
             val pcmBuffer = ShortArray(framesPerBlock * 2)
-            val rateScale = 44100f / sampleRate.toFloat()
+            val dtScale = DspMath.BASE_RATE / sampleRate.toDouble()
+            var lastFadeDuration = -1
+            var cachedFadeCoeff = 0.0014f
 
             try {
                 synthesizer.reset()
                 track.play()
                 while (synthRunning.get()) {
+                    val settings = currentSettings
                     val layersSnapshot = _layers.value
                     val targetMaster = (
                         playFadeMultiplier *
@@ -1196,24 +1239,40 @@ class SomniaAudioEngine(
                             gentleFadeMultiplier *
                             crossfadeMultiplier
                         ).coerceIn(0f, 1f)
-                    val baseFadeCoeff = when {
-                        currentSettings.fadeDurationSeconds <= 2 -> 0.0028f
-                        currentSettings.fadeDurationSeconds <= 5 -> 0.0014f
-                        else -> 0.0007f
+                    if (settings.fadeDurationSeconds != lastFadeDuration) {
+                        lastFadeDuration = settings.fadeDurationSeconds
+                        val baseFadeCoeff = when {
+                            lastFadeDuration <= 2 -> 0.0028f
+                            lastFadeDuration <= 5 -> 0.0014f
+                            else -> 0.0007f
+                        }
+                        cachedFadeCoeff = DspMath.scaleAlpha(baseFadeCoeff, sampleRate, dtScale).coerceIn(0.0001f, 0.08f)
                     }
-                    val fadeCoeff = (baseFadeCoeff * rateScale).coerceIn(0.0001f, 0.08f)
                     synthesizer.renderFrames(
                         outBuffer = pcmBuffer,
                         frameCount = framesPerBlock,
                         layers = layersSnapshot,
                         targetMasterGain = targetMaster,
-                        fadeCoeff = fadeCoeff,
-                        masterWarmth = currentSettings.masterWarmth,
-                        organicDrift = currentSettings.organicDrift,
+                        fadeCoeff = cachedFadeCoeff,
+                        masterWarmth = settings.masterWarmth,
+                        organicDrift = settings.organicDrift,
                         breathingEnvelope = breathingEnvelope
                     )
-                    val written = track.write(pcmBuffer, 0, pcmBuffer.size)
-                    if (written < 0) break
+                    var offset = 0
+                    val total = pcmBuffer.size
+                    while (offset < total && synthRunning.get()) {
+                        val written = track.write(pcmBuffer, offset, total - offset, AudioTrack.WRITE_BLOCKING)
+                        if (written < 0) {
+                            offset = -1
+                            break
+                        }
+                        if (written == 0) {
+                            Thread.sleep(4)
+                        } else {
+                            offset += written
+                        }
+                    }
+                    if (offset < 0) break
                 }
             } catch (_: Exception) {
                 // Exit cleanly on teardown
@@ -1224,6 +1283,9 @@ class SomniaAudioEngine(
                 if (audioTrack === track) {
                     audioTrack = null
                 }
+                runCatching {
+                    if (synthWakeLock?.isHeld == true) synthWakeLock.release()
+                }
             }
         }, "SomniaSynthThread").apply { start() }
     }
@@ -1233,7 +1295,7 @@ class SomniaAudioEngine(
         val thread = synthThread
         synthThread = null
         if (thread != null && thread !== Thread.currentThread()) {
-            runCatching { thread.join(350) }
+            runCatching { thread.join(450) }
         }
     }
 

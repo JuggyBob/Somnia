@@ -8,21 +8,22 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * Real-time stereo PCM synthesizer for color noises, 40+ procedural nature/cozy/meditative
+ * Real-time stereo PCM synthesizer for color noises, 80+ procedural nature/cozy/meditative
  * soundscapes, multi-stage distant thunder, and stereo-separated binaural beats.
  *
  * Uses a 24 kHz power-efficient default sample rate (with automatic rate-compensated
- * filter/decay coefficients), pre-computed sine LUT, inline XorShift32 PRNG, Padé
- * soft-clipping, and pre-resolved per-block render slots to minimize overnight CPU draw.
+ * filter/decay coefficients), L1-resident slot-major sub-block rendering (256 frames),
+ * compact per-voice DSP methods (unlocking full C2/ART native compilation), pre-computed
+ * sine LUT, inline XorShift32 PRNG, and Padé soft-clipping to minimize overnight CPU draw.
  */
 class AmbientSynthesizer(
     val sampleRate: Int = SAMPLE_RATE
 ) {
     companion object {
         const val SAMPLE_RATE = 24000
+        internal const val SUB_BLOCK_SIZE = 256
         private const val TWO_PI = DspMath.TWO_PI
 
         fun renderStandaloneChimePcm(
@@ -64,10 +65,9 @@ class AmbientSynthesizer(
     }
 
     private val voices = AmbientDspVoices(sampleRate)
+    private val sleepVoices = SleepDspVoices(sampleRate)
+    private val classicVoices = ClassicAmbientVoices(sampleRate, voices)
     private val dtScale = voices.dtScale
-    private val dtScaleF = voices.dtScaleF
-    private val brownRmsScale = voices.brownRmsScale
-    private val invSampleRate = voices.invSampleRate
     private val probScale = voices.probScale
 
     private val dtScaleMinus1 = (dtScale - 1.0).toFloat()
@@ -87,71 +87,37 @@ class AmbientSynthesizer(
     private fun scaleDecay(decay44100: Float): Float =
         DspMath.scaleDecay(decay44100, sampleRate, dtScale)
 
-    // Pre-scaled sample-rate-invariant exponential decay constants
+    internal fun scaleAlphaFastInline(alpha44100: Float): Float = scaleAlphaFast(alpha44100)
+
     private val decayDropRain = scaleDecay(0.9922f)
-    private val decayDropLightRain = scaleDecay(0.9912f)
-    private val decayDropRoof = scaleDecay(0.9895f)
-    private val decayDropStream1 = scaleDecay(0.9942f)
-    private val decayDropStream2 = scaleDecay(0.9950f)
-    private val decayDropStream3 = scaleDecay(0.9936f)
-    private val decayDropPellet1 = scaleDecay(0.992f)
-    private val decayDropPellet2 = scaleDecay(0.986f)
-    private val decayCrackleFire = scaleDecay(0.986f)
-    private val decayPopFire = scaleDecay(0.965f)
-    private val decayCrackleLeaves = scaleDecay(0.9965f)
-    private val decayCracklePellet = scaleDecay(0.985f)
-    private val decayRailPulse = scaleDecay(0.9982f)
-    private val decayLub = scaleDecay(0.99905f)
-    private val decayDub = scaleDecay(0.99885f)
-    private val decayTick = scaleDecay(0.9942f)
-    private val decayTickTransient = scaleDecay(0.960f)
     private val decayChimeWind = scaleDecay(0.999938f)
     private val decayChimeCue = scaleDecay(0.99990f)
-
-    private val alphaHpRain = scaleAlpha(0.008f)
-    private val alphaHpLightRain = scaleAlpha(0.012f)
-    private val alphaHpThunder = scaleAlpha(0.009f)
-    private val alphaHpDownpour = scaleAlpha(0.005f)
-    private val alphaHpWaterfall = scaleAlpha(0.06f)
-    private val alphaSleetHp = scaleAlpha(0.22f)
-    private val alphaWindMod1 = scaleAlpha(0.000045f)
-    private val alphaWindMod2 = scaleAlpha(0.000060f)
-    private val alphaDownpourMod = scaleAlpha(0.00012f)
-    private val alphaBlizzardMod1 = scaleAlpha(0.000055f)
-    private val alphaBlizzardMod2 = scaleAlpha(0.000075f)
-    private val alphaLeavesMod1 = scaleAlpha(0.00010f)
-    private val alphaLeavesMod2 = scaleAlpha(0.00014f)
-    private val alphaHeartbeatLp = scaleAlpha(0.032f)
-    private val alphaSpaceshipLp = scaleAlpha(0.05f)
-    private val alphaPelletLp1 = scaleAlpha(0.09f)
-    private val alphaPelletLp2 = scaleAlpha(0.065f)
-    private val alphaPelletAuger = scaleAlpha(0.00018f)
-    private val alphaBowlAttack = scaleAlpha(0.0025f)
-    private val alphaFrogLp = scaleAlpha(0.085f)
-    private val alphaWindChimesAir = scaleAlpha(0.08f)
-    private val alphaBinauralFreq = scaleAlpha(0.002f)
-
-    private val counter72ms = (sampleRate * 3200 / 44100).coerceAtLeast(1)
-    private val counter80ms = (sampleRate * 3600 / 44100).coerceAtLeast(1)
-    private val counter100ms = (sampleRate / 10).coerceAtLeast(1)
+    private val layerGainCoeff = scaleAlpha(0.0025f)
     private val doubleGapSamples = (sampleRate * 0.16).toInt().coerceAtLeast(1)
-    private val augerCycleSamples = sampleRate * 9
-    private val augerActiveSamples = (sampleRate * 2.8).toInt()
 
     private val layerStates = HashMap<String, LayerDspState>(24)
     private val activeIdScratch = HashSet<String>(24)
     private val renderSlots = ArrayList<RenderSlot>(24)
     private val pairScratch = FloatArray(2)
-    private val outPairScratch = FloatArray(2)
 
-    private var rngState: Int = ((System.nanoTime().toInt() xor 0x5F3759DF) or 1)
+    // Reusable L1-resident sub-block buffers (4 × 1 KB = 4 KB total, zero per-block heap churn)
+    private val layerBufL = FloatArray(SUB_BLOCK_SIZE)
+    private val layerBufR = FloatArray(SUB_BLOCK_SIZE)
+    private val mixBufL = FloatArray(SUB_BLOCK_SIZE)
+    private val mixBufR = FloatArray(SUB_BLOCK_SIZE)
+
+    private var rngState: Int = ((System.nanoTime().toInt() xor System.identityHashCode(this) xor 0x5F3759DF) or 1)
     private var smoothedMasterGain = 0f
     private var smoothedBreathGain = 1f
     private var masterLpL = 0f
     private var masterLpR = 0f
+    private var lastWarmthInput = -1f
+    private var cachedWarmthAlpha = 1f
 
     @Volatile
     private var pendingChimeHz = 0.0
+    @Volatile
+    private var pendingPreviewLayerId: String? = null
     private var activeChimeHz = 528.0
     private var chimePhase1 = 0.0
     private var chimePhase2 = 0.0
@@ -176,6 +142,19 @@ class AmbientSynthesizer(
     private fun nextIntBound(bound: Int): Int =
         ((nextXorShift() ushr 1) % bound)
 
+    internal fun nextUnitInline(): Float = nextUnitFloat()
+    internal fun nextSignedInline(): Float = nextSignedFloat()
+    internal fun nextIntInline(bound: Int): Int = nextIntBound(bound)
+    internal fun nextPinkLInline(s: LayerDspState, white: Float): Float = nextPinkL(s, white)
+    internal fun nextPinkRInline(s: LayerDspState, white: Float): Float = nextPinkR(s, white)
+    internal fun nextOrganicWait(meanSec: Double, minSec: Double, maxSec: Double): Double {
+        val lo = minSec.coerceAtLeast(0.05)
+        val hi = maxSec.coerceAtLeast(lo + 0.1)
+        val m = meanSec.coerceIn(lo + 0.05, hi)
+        val u = nextUnitFloat().toDouble().coerceIn(0.004, 0.996)
+        return (lo + (m - lo) * (-kotlin.math.ln(u))).coerceIn(lo, hi)
+    }
+
     fun reset() {
         layerStates.clear()
         renderSlots.clear()
@@ -185,6 +164,7 @@ class AmbientSynthesizer(
         masterLpR = 0f
         chimeEnv = 0f
         pendingChimeHz = 0.0
+        pendingPreviewLayerId = null
     }
 
     fun triggerChimeCue(pitchHz: Double = 528.0) {
@@ -194,20 +174,103 @@ class AmbientSynthesizer(
     /**
      * Immediately triggers a one-shot acoustic preview event (e.g., thunder roll,
      * singing bowl strike, wind chime, temple bell, cave drip, pellet burst, clock tick)
-     * on the given layer during the next rendered audio block.
+     * on the given layer during the next rendered audio block. Lock-free and thread-safe.
      */
     fun triggerLayerPreview(layerId: String) {
-        layerStates[layerId]?.previewPending = true
+        pendingPreviewLayerId = layerId
     }
 
-    private fun computePanGains(type: SoundType, pan: Float): Pair<Float, Float> {
-        if (type == SoundType.BINAURAL_BEATS) return 1f to 1f
+    private fun assignPanGains(slot: RenderSlot, type: SoundType, pan: Float) {
+        if (type == SoundType.BINAURAL_BEATS) {
+            slot.targetPanGainL = 1f
+            slot.targetPanGainR = 1f
+            return
+        }
         val p = pan.coerceIn(-1f, 1f)
-        if (abs(p) < 0.005f) return 1f to 1f
+        if (abs(p) < 0.005f) {
+            slot.targetPanGainL = 1f
+            slot.targetPanGainR = 1f
+            return
+        }
         val angle = (p + 1f) * (PI / 4.0)
-        val gainL = (cos(angle) * 1.41421356237).toFloat().coerceIn(0f, 1.42f)
-        val gainR = (sin(angle) * 1.41421356237).toFloat().coerceIn(0f, 1.42f)
-        return gainL to gainR
+        slot.targetPanGainL = (cos(angle) * 1.41421356237).toFloat().coerceIn(0f, 1.42f)
+        slot.targetPanGainR = (sin(angle) * 1.41421356237).toFloat().coerceIn(0f, 1.42f)
+    }
+
+    private fun createLayerState(layer: SoundLayer): LayerDspState {
+        val periodSec = 24.0 + nextUnitFloat() * 38.0
+        return LayerDspState().apply {
+            initialized = true
+            currentFreqL = layer.binaural.leftHz.toDouble()
+            currentFreqR = layer.binaural.rightHz.toDouble()
+            // True runtime randomization so sounds start at different times on every launch
+            wavePhase = nextUnitFloat() * TWO_PI
+            wavePhase2 = nextUnitFloat() * TWO_PI
+            swellModPhase = nextUnitFloat() * TWO_PI
+            swellSpeedMul = 0.86 + nextUnitFloat() * 0.28
+            swellHeightMul = 0.82 + nextUnitFloat() * 0.34
+            driftPhase = nextUnitFloat() * TWO_PI
+            driftSpeed = TWO_PI / (sampleRate * periodSec)
+            lastThunderPan = nextUnitFloat()
+            thunderCooldown = (sampleRate * (1.2 + nextUnitFloat() * 4.3)).toInt()
+            chirpCooldown = (sampleRate * (0.35 + nextUnitFloat() * 2.4)).toInt()
+            chirp2Cooldown = (sampleRate * (1.1 + nextUnitFloat() * 3.6)).toInt()
+            eventCooldown = when (layer.type) {
+                SoundType.SINGING_BOWL, SoundType.TEMPLE_BELLS ->
+                    (sampleRate * (0.08 + nextUnitFloat() * 0.14)).toInt().coerceAtLeast(1)
+                SoundType.WIND_CHIMES ->
+                    (sampleRate * (0.12 + nextUnitFloat() * 0.45)).toInt().coerceAtLeast(1)
+                SoundType.CAVE_DRIPPING, SoundType.POND_FROGS, SoundType.PELLET_STOVE ->
+                    (sampleRate * (0.20 + nextUnitFloat() * 1.6)).toInt().coerceAtLeast(1)
+                SoundType.SAILING_BOAT ->
+                    (sampleRate * (1.2 + nextUnitFloat() * 4.5)).toInt().coerceAtLeast(1)
+                else -> (sampleRate * (0.25 + nextUnitFloat() * 1.4)).toInt().coerceAtLeast(1)
+            }
+            augerTargetSamples = (sampleRate * (1.8 + nextUnitFloat() * 2.0)).toInt()
+            augerCycleLength = augerTargetSamples + (sampleRate * (6.5 + nextUnitFloat() * 9.5)).toInt()
+            cycleCounter = (nextUnitFloat() * (augerCycleLength * 0.4f)).toInt()
+            augerPitchMul = 0.94 + nextUnitFloat() * 0.14
+            railNextCycleSamples = (sampleRate * (1.1 + nextUnitFloat() * 1.0)).toInt().coerceAtLeast(sampleRate / 2)
+            railNextGapSamples = (doubleGapSamples * (0.88 + nextUnitFloat() * 0.24)).toInt().coerceAtLeast(1)
+            hrvPhase = nextUnitFloat() * TWO_PI
+            currentCycleSamples = sampleRate
+            currentDubOffset = (sampleRate * 0.23).toInt()
+            dropDecay = decayDropRain
+            drop2Decay = decayDropRain
+            drop3Decay = decayDropRain
+            chimeGustEnv = 0.30f + nextUnitFloat() * 0.35f
+            chimeGustTarget = 0.25f + nextUnitFloat() * 0.55f
+            chimeDecay1 = decayChimeWind
+            chimeDecay2 = decayChimeWind
+            chimeDecay3 = decayChimeWind
+            chimeDecay4 = decayChimeWind
+            strikeDecay = scaleDecay(0.999983f)
+            if (layer.type == SoundType.GLASS_HARP) {
+                val pairIdx = nextIntBound(4)
+                val f1 = when (pairIdx) { 0 -> 293.66; 1 -> 349.23; 2 -> 392.0; else -> 329.63 }
+                val f2 = when (pairIdx) { 0 -> 440.0; 1 -> 523.25; 2 -> 587.33; else -> 493.88 }
+                auxFreq1 = f1; auxTargetFreq1 = f1
+                auxFreq2 = f2; auxTargetFreq2 = f2
+            }
+            when (layer.type) {
+                SoundType.RAIN,
+                SoundType.RAIN_ON_TENT,
+                SoundType.HEAVY_DOWNPOUR,
+                SoundType.THUNDERSTORM,
+                SoundType.STEAM_RADIATOR -> {
+                    val base1 = 0.88f + nextUnitFloat() * 0.16f
+                    val base2 = 0.88f + nextUnitFloat() * 0.16f
+                    windMod1 = base1; windTarget1 = base1
+                    windMod2 = base2; windTarget2 = base2
+                }
+                else -> Unit
+            }
+            cricketPitch1 = 3450.0 + nextUnitFloat() * 620.0
+            cricketPitch2 = 3850.0 + nextUnitFloat() * 680.0
+            if (sleepVoices.handles(layer.type)) {
+                sleepVoices.initState(layer.type, this, this@AmbientSynthesizer)
+            }
+        }
     }
 
     private fun populateSlot(
@@ -226,12 +289,10 @@ class AmbientSynthesizer(
         slot.state = state
         slot.targetGain = targetLayerGain
         slot.breathSync = breathSync
-        val (panL, panR) = computePanGains(type, pan)
-        slot.targetPanGainL = panL
-        slot.targetPanGainR = panR
+        assignPanGains(slot, type, pan)
         if (!state.panInitialized) {
-            state.smoothedPanGainL = panL
-            state.smoothedPanGainR = panR
+            state.smoothedPanGainL = slot.targetPanGainL
+            state.smoothedPanGainR = slot.targetPanGainR
             state.panInitialized = true
         }
         slot.primary = primary.coerceIn(0f, 1f)
@@ -245,13 +306,12 @@ class AmbientSynthesizer(
             slot.previewRequested = false
         }
 
-        // Auto-trigger a distant thunder roll when the user switches thunder from off to on
         if ((type == SoundType.DISTANT_THUNDER || type == SoundType.THUNDERSTORM) &&
             state.lastType == type &&
             state.lastSecondary <= 0.01f &&
             slot.secondary > 0.01f
         ) {
-            state.thunderCooldown = (sampleRate * 0.45).toInt()
+            state.thunderCooldown = (sampleRate * (0.35 + nextUnitFloat() * 1.15)).toInt()
         }
 
         state.lastType = type
@@ -269,10 +329,7 @@ class AmbientSynthesizer(
             SoundType.BLUE_NOISE -> slot.coef1 = scaleAlpha(0.35f + slot.primary * 0.55f)
             SoundType.VIOLET_NOISE -> slot.coef1 = scaleAlpha(0.42f + slot.primary * 0.48f)
             SoundType.GRAY_NOISE -> slot.coef1 = scaleAlpha(0.35f + slot.primary * 0.55f)
-            SoundType.GREEN_NOISE -> {
-                val centerHz = 360f + slot.primary * 360f
-                slot.coef1 = (2.0 * sin(PI * centerHz / sampleRate)).toFloat()
-            }
+            SoundType.GREEN_NOISE -> slot.coef1 = (2.0 * sin(PI * (360f + slot.primary * 360f) / sampleRate)).toFloat()
             SoundType.RAIN -> {
                 val intensity = slot.primary.coerceAtLeast(0.1f)
                 slot.primary = intensity
@@ -290,15 +347,11 @@ class AmbientSynthesizer(
                 slot.primary = rainIntensity
                 slot.coef1 = scaleAlpha(0.16f + rainIntensity * 0.34f)
             }
-            SoundType.OCEAN_WAVES -> {
-                val cycleSec = 14.0 - slot.primary * 7.5
-                slot.doubleParam1 = TWO_PI / (sampleRate * cycleSec)
-            }
+            SoundType.OCEAN_WAVES -> slot.doubleParam1 = TWO_PI / (sampleRate * (14.0 - slot.primary * 7.5))
             SoundType.FLOWING_STREAM -> {
                 val flowSpeed = slot.primary.coerceAtLeast(0.1f)
                 slot.primary = flowSpeed
-                val centerHz = 420f + flowSpeed * 380f
-                slot.coef1 = (2.0 * sin(PI * centerHz / sampleRate)).toFloat()
+                slot.coef1 = (2.0 * sin(PI * (420f + flowSpeed * 380f) / sampleRate)).toFloat()
                 slot.coef2 = (0.00060f + slot.secondary * 0.0017f) * probScale
                 slot.coef3 = (0.00040f + slot.secondary * 0.0012f) * probScale
             }
@@ -320,13 +373,11 @@ class AmbientSynthesizer(
             }
             SoundType.TRAIN_CABIN -> {
                 slot.coef1 = scaleAlpha(0.045f + (1f - slot.secondary) * 0.14f)
-                slot.intParam1 = (sampleRate * (2.2 - slot.primary * 1.1)).toInt()
-                    .coerceAtLeast(sampleRate / 2)
+                slot.intParam1 = (sampleRate * (2.2 - slot.primary * 1.1)).toInt().coerceAtLeast(sampleRate / 2)
             }
             SoundType.RAIN_ON_ROOF -> {
                 slot.coef1 = scaleAlpha(0.06f + (1f - slot.primary) * 0.24f)
-                val roofHz = 190.0 + (1.0 - slot.primary) * 90.0
-                slot.coef2 = (2.0 * sin(PI * roofHz / sampleRate)).toFloat()
+                slot.coef2 = (2.0 * sin(PI * (190.0 + (1.0 - slot.primary) * 90.0) / sampleRate)).toFloat()
                 slot.coef3 = (0.00032f + (1f - slot.primary * 0.4f) * 0.00065f) * probScale
             }
             SoundType.HEAVY_DOWNPOUR -> {
@@ -347,8 +398,7 @@ class AmbientSynthesizer(
                 slot.coef2 = 0.28f + slot.primary * 0.35f
             }
             SoundType.RUSTLING_LEAVES -> {
-                val centerHz = 1350f + slot.secondary * 1350f
-                slot.coef1 = (2.0 * sin(PI * centerHz / sampleRate)).toFloat()
+                slot.coef1 = (2.0 * sin(PI * (1350f + slot.secondary * 1350f) / sampleRate)).toFloat()
                 slot.coef2 = (0.00028f + slot.primary * 0.00105f) * probScale
             }
             SoundType.POND_FROGS -> slot.coef1 = scaleAlpha(0.045f + slot.secondary * 0.14f)
@@ -356,8 +406,7 @@ class AmbientSynthesizer(
                 val swellHz = 0.20 + slot.primary * 0.45
                 slot.doubleParam1 = TWO_PI * swellHz / sampleRate
                 slot.doubleParam2 = TWO_PI * (swellHz * 0.67) / sampleRate
-                val centerHz = 2850f + slot.secondary * 950f
-                slot.coef1 = (2.0 * sin(PI * centerHz / sampleRate)).toFloat()
+                slot.coef1 = (2.0 * sin(PI * (2850f + slot.secondary * 950f) / sampleRate)).toFloat()
             }
             SoundType.HEARTBEAT -> {
                 val bpm = 45.0 + slot.primary * 35.0
@@ -382,8 +431,7 @@ class AmbientSynthesizer(
                 slot.doubleParam2 = TWO_PI * (baseHz + 0.35) / sampleRate
             }
             SoundType.WASHING_MACHINE -> {
-                val tumbleHz = 0.55 + slot.primary * 0.80
-                slot.doubleParam1 = TWO_PI * tumbleHz / sampleRate
+                slot.doubleParam1 = TWO_PI * (0.55 + slot.primary * 0.80) / sampleRate
                 slot.coef1 = (2.0 * sin(PI * (220.0 + slot.primary * 120.0) / sampleRate)).toFloat()
                 slot.doubleParam2 = TWO_PI * (56.0 + slot.primary * 12.0) / sampleRate
                 slot.coef2 = scaleAlpha(0.04f + slot.secondary * 0.12f)
@@ -395,71 +443,41 @@ class AmbientSynthesizer(
             }
             SoundType.PELLET_STOVE -> slot.doubleParam1 = TWO_PI * 92.0 / sampleRate
             SoundType.SINGING_BOWL -> slot.coef1 = scaleDecay(0.999983f + slot.secondary * 0.000011f)
-            SoundType.WIND_CHIMES -> Unit
             SoundType.WARM_DRONE_PAD -> {
                 slot.doubleParam1 = TWO_PI / (sampleRate * 11.0)
                 slot.coef1 = scaleAlpha(0.035f + slot.secondary * 0.095f)
             }
-            SoundType.BINAURAL_BEATS, SoundType.LOCAL_AUDIO -> Unit
-            else -> voices.populateNewVoiceSlot(slot)
+            SoundType.WIND_CHIMES, SoundType.BINAURAL_BEATS, SoundType.LOCAL_AUDIO -> Unit
+            else -> if (sleepVoices.handles(type)) {
+                sleepVoices.populateSlot(slot)
+            } else {
+                voices.populateNewVoiceSlot(slot)
+            }
         }
     }
 
-    /**
-     * Renders [frameCount] stereo interleaved 16-bit PCM frames into [outBuffer].
-     * [outBuffer] must have length >= frameCount * 2.
-     */
-    fun renderFrames(
-        outBuffer: ShortArray,
-        frameCount: Int,
-        layers: List<SoundLayer>,
-        targetMasterGain: Float,
-        fadeCoeff: Float = 0.0015f,
-        masterWarmth: Float = 0f,
-        organicDrift: Boolean = false,
-        breathingEnvelope: Float = 1f
-    ) {
+    private fun prepareActiveSlots(layers: List<SoundLayer>): Int {
         activeIdScratch.clear()
+        val previewLayerId = pendingPreviewLayerId
+        if (previewLayerId != null) {
+            pendingPreviewLayerId = null
+            layerStates[previewLayerId]?.previewPending = true
+        }
         var slotCount = 0
-
         for (index in 0 until layers.size) {
             val layer = layers[index]
             if (layer.type == SoundType.LOCAL_AUDIO) continue
             activeIdScratch.add(layer.id)
-
             var state = layerStates[layer.id]
             if (state == null) {
-                val hash = abs(layer.id.hashCode() + index * 31)
-                val periodSec = 26.0 + (hash % 31).toDouble()
-                state = LayerDspState().apply {
-                    currentFreqL = layer.binaural.leftHz.toDouble()
-                    currentFreqR = layer.binaural.rightHz.toDouble()
-                    // Initial thunder roll arrives promptly (1.1 - 1.9s) so users hear it clearly
-                    thunderCooldown = (sampleRate * (1.1 + (hash % 9) * 0.09)).toInt()
-                    chirpCooldown = sampleRate / 2
-                    eventCooldown = (sampleRate * 0.25).toInt().coerceAtLeast(1)
-                    if (layer.type == SoundType.GLASS_HARP) {
-                        auxFreq1 = 349.23
-                        auxFreq2 = 523.25
-                    }
-                    driftPhase = ((hash % 360) / 360.0) * TWO_PI
-                    driftSpeed = TWO_PI / (sampleRate * periodSec)
-                }
+                state = createLayerState(layer)
                 layerStates[layer.id] = state
             }
-
+            if (previewLayerId == layer.id) state.previewPending = true
             val targetLayerGain = if (layer.isMuted) 0f else layer.volume.coerceIn(0f, 1f)
-            if (state.smoothedGain < 0.00005f && targetLayerGain == 0f) {
-                continue
-            }
-
-            val slot = if (slotCount < renderSlots.size) {
-                renderSlots[slotCount]
-            } else {
-                RenderSlot().also { renderSlots.add(it) }
-            }
+            if (state.smoothedGain < 0.00005f && targetLayerGain == 0f) continue
+            val slot = if (slotCount < renderSlots.size) renderSlots[slotCount] else RenderSlot().also { renderSlots.add(it) }
             slotCount++
-
             populateSlot(
                 slot = slot,
                 type = layer.type,
@@ -473,8 +491,6 @@ class AmbientSynthesizer(
                 breathSync = layer.breathSync
             )
         }
-
-        // Smoothly fade out recently removed layers before reclaiming DSP state
         if (layerStates.size > activeIdScratch.size) {
             val iterator = layerStates.entries.iterator()
             while (iterator.hasNext()) {
@@ -484,11 +500,7 @@ class AmbientSynthesizer(
                     if (state.smoothedGain < 0.00025f) {
                         iterator.remove()
                     } else {
-                        val slot = if (slotCount < renderSlots.size) {
-                            renderSlots[slotCount]
-                        } else {
-                            RenderSlot().also { renderSlots.add(it) }
-                        }
+                        val slot = if (slotCount < renderSlots.size) renderSlots[slotCount] else RenderSlot().also { renderSlots.add(it) }
                         slotCount++
                         populateSlot(
                             slot = slot,
@@ -506,6 +518,39 @@ class AmbientSynthesizer(
                 }
             }
         }
+        return slotCount
+    }
+
+    private fun resolveWarmthAlpha(masterWarmth: Float): Float {
+        val clamped = masterWarmth.coerceIn(0f, 1f)
+        if (clamped == lastWarmthInput) return cachedWarmthAlpha
+        val alpha = if (clamped <= 0.005f) {
+            1f
+        } else {
+            val cutoffHz = 14000.0 * (850.0 / 14000.0).pow(clamped.toDouble())
+            (1.0 - exp(-TWO_PI * cutoffHz / sampleRate)).toFloat().coerceIn(0.05f, 1f)
+        }
+        lastWarmthInput = clamped
+        cachedWarmthAlpha = alpha
+        return alpha
+    }
+
+    /**
+     * Renders [frameCount] stereo interleaved 16-bit PCM frames into [outBuffer].
+     * [outBuffer] must have length >= frameCount * 2.
+     */
+    fun renderFrames(
+        outBuffer: ShortArray,
+        frameCount: Int,
+        layers: List<SoundLayer>,
+        targetMasterGain: Float,
+        fadeCoeff: Float = 0.0015f,
+        masterWarmth: Float = 0f,
+        organicDrift: Boolean = false,
+        breathingEnvelope: Float = 1f
+    ) {
+        if (frameCount <= 0) return
+        val slotCount = prepareActiveSlots(layers)
 
         val requestedChime = pendingChimeHz
         if (requestedChime > 0.0) {
@@ -516,1247 +561,269 @@ class AmbientSynthesizer(
             chimeEnv = 0.24f
         }
 
-        // Pure silence fast-path when nothing is audible or ringing
-        if (slotCount == 0 && smoothedMasterGain < 0.00005f && targetMasterGain == 0f && chimeEnv <= 0.0002f) {
-            smoothedMasterGain = 0f
+        val masterSilent = targetMasterGain == 0f && smoothedMasterGain < 0.00005f
+        val layersSilent = slotCount == 0 && abs(masterLpL) < 0.0001f && abs(masterLpR) < 0.0001f
+        if (chimeEnv <= 0.0002f && (masterSilent || layersSilent)) {
+            if (masterSilent) smoothedMasterGain = 0f
+            masterLpL = 0f
+            masterLpR = 0f
             outBuffer.fill(0, 0, frameCount * 2)
             return
         }
 
         val gainSmoothCoeff = fadeCoeff.coerceIn(0.0001f, 0.08f)
-        val layerGainCoeff = scaleAlpha(0.0025f)
-        val clampedWarmth = masterWarmth.coerceIn(0f, 1f)
-        val warmthAlpha = if (clampedWarmth <= 0.005f) {
-            1f
-        } else {
-            val cutoffHz = 14000.0 * (850.0 / 14000.0).pow(clampedWarmth.toDouble())
-            (1.0 - exp(-TWO_PI * cutoffHz / sampleRate)).toFloat().coerceIn(0.05f, 1f)
-        }
+        val warmthAlpha = resolveWarmthAlpha(masterWarmth)
         val useWarmth = warmthAlpha < 0.999f
         val targetBreathGain = breathingEnvelope.coerceIn(0.20f, 1.15f)
         val chimeInc1 = TWO_PI * activeChimeHz / sampleRate
         val chimeInc2 = TWO_PI * (activeChimeHz * 2.003) / sampleRate
-        val brownStep = 0.024f * dtScaleF
-        val pinkBrownStep = 0.020f * dtScaleF
+        var smoothMaster = abs(targetMasterGain - smoothedMasterGain) >= 0.00005f
+        if (!smoothMaster) smoothedMasterGain = targetMasterGain
+        var smoothBreath = abs(targetBreathGain - smoothedBreathGain) >= 0.00005f
+        if (!smoothBreath) smoothedBreathGain = targetBreathGain
 
-        for (i in 0 until frameCount) {
-            smoothedMasterGain += (targetMasterGain - smoothedMasterGain) * gainSmoothCoeff
-            smoothedBreathGain += (targetBreathGain - smoothedBreathGain) * layerGainCoeff
+        for (sIdx in 0 until slotCount) {
+            val slot = renderSlots[sIdx]
+            val state = slot.state
+            slot.smoothGain = abs(slot.targetGain - state.smoothedGain) >= 0.00005f
+            if (!slot.smoothGain) state.smoothedGain = slot.targetGain
+            slot.smoothPanL = abs(slot.targetPanGainL - state.smoothedPanGainL) >= 0.00005f
+            if (!slot.smoothPanL) state.smoothedPanGainL = slot.targetPanGainL
+            slot.smoothPanR = abs(slot.targetPanGainR - state.smoothedPanGainR) >= 0.00005f
+            if (!slot.smoothPanR) state.smoothedPanGainR = slot.targetPanGainR
+        }
 
-            var mixL = 0f
-            var mixR = 0f
+        var offset = 0
+        while (offset < frameCount) {
+            val subCount = (frameCount - offset).coerceAtMost(SUB_BLOCK_SIZE)
+            mixBufL.fill(0f, 0, subCount)
+            mixBufR.fill(0f, 0, subCount)
+
+            val breathStart = smoothedBreathGain
+            val breathStep = if (smoothBreath) {
+                var endB = breathStart
+                for (i in 0 until subCount) endB += (targetBreathGain - endB) * layerGainCoeff
+                if (abs(targetBreathGain - endB) < 0.00005f) {
+                    endB = targetBreathGain
+                    smoothBreath = false
+                }
+                smoothedBreathGain = endB
+                (endB - breathStart) / subCount
+            } else 0f
 
             for (sIdx in 0 until slotCount) {
                 val slot = renderSlots[sIdx]
                 val state = slot.state
-                state.smoothedGain += (slot.targetGain - state.smoothedGain) * layerGainCoeff
-                state.smoothedPanGainL += (slot.targetPanGainL - state.smoothedPanGainL) * layerGainCoeff
-                state.smoothedPanGainR += (slot.targetPanGainR - state.smoothedPanGainR) * layerGainCoeff
-
                 if (state.smoothedGain < 0.00005f && slot.targetGain == 0f) continue
-
-                val previewNow = slot.previewRequested
-                if (previewNow) slot.previewRequested = false
-
-                var sampleL = 0f
-                var sampleR = 0f
-
-                when (slot.type) {
-                    SoundType.WHITE_NOISE -> {
-                        val wL = (nextUnitFloat() - nextUnitFloat()) * 0.48f
-                        val wR = (nextUnitFloat() - nextUnitFloat()) * 0.48f
-                        val cutoff = slot.coef1
-                        state.lpL += (wL - state.lpL) * cutoff
-                        state.lpR += (wR - state.lpR) * cutoff
-                        sampleL = DspMath.stereoWidthMixL(state.lpL, state.lpR, slot.secondary) * 0.44f
-                        sampleR = DspMath.stereoWidthMixR(state.lpL, state.lpR, slot.secondary) * 0.44f
-                    }
-
-                    SoundType.PINK_NOISE -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.85f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.85f)
-                        val cutoff = slot.coef1
-                        state.lpL += (pL - state.lpL) * cutoff
-                        state.lpR += (pR - state.lpR) * cutoff
-                        sampleL = DspMath.stereoWidthMixL(state.lpL, state.lpR, slot.secondary) * 0.25f
-                        sampleR = DspMath.stereoWidthMixR(state.lpL, state.lpR, slot.secondary) * 0.25f
-                    }
-
-                    SoundType.BROWN_NOISE -> {
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        state.brownL = (state.brownL + brownStep * wL) / (1f + brownStep)
-                        state.brownR = (state.brownR + brownStep * wR) / (1f + brownStep)
-                        val warmth = slot.coef1
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * warmth
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * warmth
-                        sampleL = DspMath.stereoWidthMixL(state.lpL, state.lpR, slot.secondary) * 1.48f
-                        sampleR = DspMath.stereoWidthMixR(state.lpL, state.lpR, slot.secondary) * 1.48f
-                    }
-
-                    SoundType.BLUE_NOISE -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.90f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.90f)
-                        val diffL = pL - 0.86f * state.prevL
-                        val diffR = pR - 0.86f * state.prevR
-                        state.prevL = pL
-                        state.prevR = pR
-                        val cutoff = slot.coef1
-                        state.lpL += (diffL - state.lpL) * cutoff
-                        state.lpR += (diffR - state.lpR) * cutoff
-                        sampleL = DspMath.stereoWidthMixL(state.lpL, state.lpR, slot.secondary) * 0.27f
-                        sampleR = DspMath.stereoWidthMixR(state.lpL, state.lpR, slot.secondary) * 0.27f
-                    }
-
-                    SoundType.VIOLET_NOISE -> {
-                        val wL = (nextUnitFloat() - nextUnitFloat()) * 0.55f
-                        val wR = (nextUnitFloat() - nextUnitFloat()) * 0.55f
-                        val diffL = wL - 0.92f * state.prevL
-                        val diffR = wR - 0.92f * state.prevR
-                        state.prevL = wL
-                        state.prevR = wR
-                        val cutoff = slot.coef1
-                        state.lpL += (diffL - state.lpL) * cutoff
-                        state.lpR += (diffR - state.lpR) * cutoff
-                        sampleL = DspMath.stereoWidthMixL(state.lpL, state.lpR, slot.secondary) * 0.21f
-                        sampleR = DspMath.stereoWidthMixR(state.lpL, state.lpR, slot.secondary) * 0.21f
-                    }
-
-                    SoundType.GRAY_NOISE -> {
-                        // Smoother perceptual even-loudness curve (warm bass + gently scooped mids + soft air)
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.028f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        val pL = nextPinkL(state, wL * 0.45f)
-                        val pR = nextPinkR(state, wR * 0.45f)
-                        val diffL = wL * 0.34f - 0.88f * state.prevL
-                        val diffR = wR * 0.34f - 0.88f * state.prevR
-                        state.prevL = wL * 0.34f
-                        state.prevR = wR * 0.34f
-                        val tone = slot.coef1
-                        val rawL = state.brownL * brownRmsScale * 0.88f + pL * 0.16f + diffL * 0.11f
-                        val rawR = state.brownR * brownRmsScale * 0.88f + pR * 0.16f + diffR * 0.11f
-                        state.lpL += (rawL - state.lpL) * tone
-                        state.lpR += (rawR - state.lpR) * tone
-                        sampleL = DspMath.stereoWidthMixL(state.lpL, state.lpR, slot.secondary) * 0.54f
-                        sampleR = DspMath.stereoWidthMixR(state.lpL, state.lpR, slot.secondary) * 0.54f
-                    }
-
-                    SoundType.GREEN_NOISE -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.85f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.85f)
-                        val f = slot.coef1
-                        state.bpLowL += f * state.bpBandL
-                        state.bpBandL += f * (pL - state.bpLowL - 0.62f * state.bpBandL)
-                        state.bpLowR += f * state.bpBandR
-                        state.bpBandR += f * (pR - state.bpLowR - 0.62f * state.bpBandR)
-                        val rawL = state.bpBandL * 0.25f + pL * 0.06f
-                        val rawR = state.bpBandR * 0.25f + pR * 0.06f
-                        sampleL = DspMath.stereoWidthMixL(rawL, rawR, slot.secondary)
-                        sampleR = DspMath.stereoWidthMixR(rawL, rawR, slot.secondary)
-                    }
-
-                    SoundType.RAIN -> {
-                        state.wavePhase += DspMath.TWO_PI * 0.06 * invSampleRate
-                        if (state.wavePhase >= TWO_PI) state.wavePhase -= TWO_PI
-                        val showerDrift = 0.90f + 0.10f * DspMath.fastSin(state.wavePhase)
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.8f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.8f)
-                        state.lpL += (pL - state.lpL) * slot.coef1
-                        state.lpR += (pR - state.lpR) * slot.coef1
-                        state.hpL += (state.lpL - state.hpL) * alphaHpRain
-                        state.hpR += (state.lpR - state.hpR) * alphaHpRain
-                        val bedScale = (0.20f + slot.primary * 0.14f) * showerDrift
-
-                        if (nextUnitFloat() < slot.coef2) {
-                            voices.triggerDropVoice(
-                                state = state,
-                                amp = 0.038f + nextUnitFloat() * 0.088f,
-                                pan = nextUnitFloat(),
-                                freq = 880.0 + nextUnitFloat() * 1750.0,
-                                chirpPerSample = 0.02 * dtScale,
-                                panSpread = 0.72f
-                            )
-                        }
-                        voices.stepThreeDropVoices(state, decayDropRain, decayDropRain, decayDropRain, pairScratch)
-                        sampleL = (state.lpL - state.hpL) * bedScale + pairScratch[0]
-                        sampleR = (state.lpR - state.hpR) * bedScale + pairScratch[1]
-                    }
-
-                    SoundType.LIGHT_RAIN -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.65f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.65f)
-                        state.lpL += (pL - state.lpL) * slot.coef1
-                        state.lpR += (pR - state.lpR) * slot.coef1
-                        state.hpL += (state.lpL - state.hpL) * alphaHpLightRain
-                        state.hpR += (state.lpR - state.hpR) * alphaHpLightRain
-
-                        val bedScale = 0.12f + slot.primary * 0.10f
-                        if (nextUnitFloat() < slot.coef2) {
-                            voices.triggerDropVoice(
-                                state = state,
-                                amp = 0.042f + nextUnitFloat() * 0.082f,
-                                pan = nextUnitFloat(),
-                                freq = 760.0 + nextUnitFloat() * 1850.0,
-                                chirpPerSample = 0.025 * dtScale,
-                                panSpread = 0.84f
-                            )
-                        }
-                        voices.stepThreeDropVoices(state, decayDropLightRain, decayDropLightRain, decayDropLightRain, pairScratch)
-                        sampleL = (state.lpL - state.hpL) * bedScale + pairScratch[0]
-                        sampleR = (state.lpR - state.hpR) * bedScale + pairScratch[1]
-                    }
-
-                    SoundType.DISTANT_THUNDER -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        state.lpL += (pL - state.lpL) * slot.coef1
-                        state.lpR += (pR - state.lpR) * slot.coef1
-                        state.hpL += (state.lpL - state.hpL) * alphaHpThunder
-                        state.hpR += (state.lpR - state.hpR) * alphaHpThunder
-
-                        val bedScale = 0.14f + slot.primary * 0.11f
-                        val rainBedL = (state.lpL - state.hpL) * bedScale
-                        val rainBedR = (state.lpR - state.hpR) * bedScale
-
-                        voices.renderThunderComponent(
-                            state = state,
-                            thunderFreq = slot.secondary,
-                            isStorm = false,
-                            previewNow = previewNow,
-                            nextUnit = ::nextUnitFloat,
-                            nextSigned = ::nextSignedFloat,
-                            outPair = pairScratch
-                        )
-                        sampleL = rainBedL + pairScratch[0]
-                        sampleR = rainBedR + pairScratch[1]
-                    }
-
-                    SoundType.OCEAN_WAVES -> {
-                        val surfBrightness = slot.secondary
-                        state.wavePhase += slot.doubleParam1
-                        if (state.wavePhase >= TWO_PI) state.wavePhase -= TWO_PI
-
-                        // Slight stereo swell phase offset + receding foam lag behind wave crest
-                        val rawL = (1f - DspMath.fastCos(state.wavePhase)) * 0.5f
-                        val rawR = (1f - DspMath.fastCos(state.wavePhase + 0.38)) * 0.5f
-                        val foamRaw = (1f - DspMath.fastCos(state.wavePhase - 0.55)) * 0.5f
-                        val swellL = rawL * rawL * (3f - 2f * rawL)
-                        val swellR = rawR * rawR * (3f - 2f * rawR)
-                        val foamSwell = foamRaw * foamRaw * (3f - 2f * foamRaw)
-                        val envL = 0.18f + 0.82f * swellL
-                        val envR = 0.18f + 0.82f * swellR
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.025f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-
-                        val pL = nextPinkL(state, wL * 0.45f)
-                        val pR = nextPinkR(state, wR * 0.45f)
-                        val foamCutoff = scaleAlphaFast(0.05f + (0.10f + surfBrightness * 0.45f) * foamSwell)
-                        state.lpL += (pL - state.lpL) * foamCutoff
-                        state.lpR += (pR - state.lpR) * foamCutoff
-
-                        val surfEnv = 0.22f + 0.78f * foamSwell
-                        sampleL = state.brownL * (1.18f * brownRmsScale * (0.45f + 0.55f * envL)) +
-                            state.lpL * ((0.14f + 0.22f * surfBrightness) * surfEnv)
-                        sampleR = state.brownR * (1.18f * brownRmsScale * (0.45f + 0.55f * envR)) +
-                            state.lpR * ((0.14f + 0.22f * surfBrightness) * surfEnv)
-                    }
-
-                    SoundType.FLOWING_STREAM -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.80f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.80f)
-                        val f = slot.coef1
-                        state.bpLowL += f * state.bpBandL
-                        state.bpBandL += f * (pL - state.bpLowL - 0.55f * state.bpBandL)
-                        state.bpLowR += f * state.bpBandR
-                        state.bpBandR += f * (pR - state.bpLowR - 0.55f * state.bpBandR)
-
-                        val bedGain = 0.14f + slot.primary * 0.12f
-                        if (nextUnitFloat() < slot.coef2) {
-                            // Minnaert-style upward pitch chirping bubble!
-                            voices.triggerDropVoice(
-                                state = state,
-                                amp = 0.030f + nextUnitFloat() * 0.058f,
-                                pan = nextUnitFloat(),
-                                freq = 360.0 + nextUnitFloat() * 680.0,
-                                chirpPerSample = (0.045 + nextUnitFloat() * 0.055) * dtScale,
-                                panSpread = 0.74f
-                            )
-                        }
-                        if (nextUnitFloat() < slot.coef3) {
-                            voices.triggerDropVoice(
-                                state = state,
-                                amp = 0.028f + nextUnitFloat() * 0.050f,
-                                pan = nextUnitFloat(),
-                                freq = 520.0 + nextUnitFloat() * 780.0,
-                                chirpPerSample = (0.05 + nextUnitFloat() * 0.06) * dtScale,
-                                panSpread = 0.78f
-                            )
-                        }
-                        voices.stepThreeDropVoices(state, decayDropStream1, decayDropStream2, decayDropStream3, pairScratch)
-                        sampleL = state.bpBandL * bedGain + pairScratch[0]
-                        sampleR = state.bpBandR * bedGain + pairScratch[1]
-                    }
-
-                    SoundType.WIND -> {
-                        state.windSampleCounter++
-                        if (state.windSampleCounter >= counter100ms) {
-                            state.windSampleCounter = 0
-                            if (nextUnitFloat() < slot.coef2) state.windTarget1 = 0.2f + nextUnitFloat() * 0.8f
-                            if (nextUnitFloat() < 0.28f) state.windTarget2 = 0.15f + nextUnitFloat() * 0.75f
-                        }
-                        state.windMod1 += (state.windTarget1 - state.windMod1) * alphaWindMod1
-                        state.windMod2 += (state.windTarget2 - state.windMod2) * alphaWindMod2
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.75f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.75f)
-
-                        // Stereo-offset wind sweeps give a wide realistic breeze passing through trees
-                        val sweepL = (slot.coef1 + state.windMod1 * (120f + slot.primary * 320f)).coerceIn(100f, 1100f)
-                        val sweepR = (slot.coef1 + (state.windMod1 * 0.65f + state.windMod2 * 0.35f) * (120f + slot.primary * 320f)).coerceIn(100f, 1100f)
-                        val fL = 2f * DspMath.fastSin(PI * sweepL * invSampleRate)
-                        val fR = 2f * DspMath.fastSin(PI * sweepR * invSampleRate)
-                        val q = slot.coef3
-
-                        state.bpLowL += fL * state.bpBandL
-                        state.bpBandL += fL * (pL - state.bpLowL - q * state.bpBandL)
-                        state.bpLowR += fR * state.bpBandR
-                        state.bpBandR += fR * (pR - state.bpLowR - q * state.bpBandR)
-
-                        val gL = 0.22f * (0.42f + 0.58f * (state.windMod1 * 0.70f + state.windMod2 * 0.30f))
-                        val gR = 0.22f * (0.42f + 0.58f * (state.windMod1 * 0.45f + state.windMod2 * 0.55f))
-                        sampleL = state.bpBandL * gL
-                        sampleR = state.bpBandR * gR
-                    }
-
-                    SoundType.NIGHT_AMBIENCE -> {
-                        val cricketActivity = slot.primary
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        state.brownL = (state.brownL + pinkBrownStep * wL) / (1f + pinkBrownStep)
-                        state.brownR = (state.brownR + pinkBrownStep * wR) / (1f + pinkBrownStep)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef1
-                        val airGain = 0.40f + slot.secondary * 0.35f
-                        var cL = 0f; var cR = 0f
-
-                        if (cricketActivity > 0.02f) {
-                            // Cricket voice 1 (warm mid-distant)
-                            if (state.chirpActiveSamples > 0) {
-                                val progress = 1f - (state.chirpActiveSamples.toFloat() / state.chirpTotalSamples.toFloat())
-                                val pulseGate = 0.5f - 0.5f * DspMath.fastCos(progress * 6.0 * PI)
-                                val phraseWindow = DspMath.fastSin(progress * PI)
-                                val env = pulseGate * phraseWindow * (0.022f + cricketActivity * 0.028f)
-                                state.chirpPhase1 += TWO_PI * 3680.0 * invSampleRate
-                                state.chirpPhase2 += TWO_PI * 3960.0 * invSampleRate
-                                if (state.chirpPhase1 >= TWO_PI) state.chirpPhase1 -= TWO_PI
-                                if (state.chirpPhase2 >= TWO_PI) state.chirpPhase2 -= TWO_PI
-                                val tone = (DspMath.fastSin(state.chirpPhase1) * 0.65f + DspMath.fastSin(state.chirpPhase2) * 0.35f) * env
-                                cL += tone * (1f - state.chirpPan * 0.7f)
-                                cR += tone * (0.3f + state.chirpPan * 0.7f)
-                                state.chirpActiveSamples--
-                            } else {
-                                state.chirpCooldown--
-                                if (state.chirpCooldown <= 0) {
-                                    state.chirpTotalSamples = (sampleRate * (0.20 + nextUnitFloat() * 0.08)).toInt().coerceAtLeast(1)
-                                    state.chirpActiveSamples = state.chirpTotalSamples
-                                    state.chirpPan = 0.12f + nextUnitFloat() * 0.55f
-                                    val minPause = 1.9 - cricketActivity * 1.25
-                                    state.chirpCooldown = (sampleRate * (minPause + nextUnitFloat() * 1.6)).toInt()
-                                }
-                            }
-                            // Cricket voice 2 (softer, slightly higher & opposite stereo side)
-                            if (state.chirp2ActiveSamples > 0) {
-                                val progress = 1f - (state.chirp2ActiveSamples.toFloat() / state.chirp2TotalSamples.toFloat())
-                                val pulseGate = 0.5f - 0.5f * DspMath.fastCos(progress * 6.0 * PI)
-                                val phraseWindow = DspMath.fastSin(progress * PI)
-                                val env = pulseGate * phraseWindow * (0.015f + cricketActivity * 0.018f)
-                                state.auxPhase1 += TWO_PI * 4120.0 * invSampleRate
-                                if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                                val tone = DspMath.fastSin(state.auxPhase1) * env
-                                cL += tone * (1f - state.chirp2Pan * 0.7f)
-                                cR += tone * (0.3f + state.chirp2Pan * 0.7f)
-                                state.chirp2ActiveSamples--
-                            } else {
-                                state.chirp2Cooldown--
-                                if (state.chirp2Cooldown <= 0) {
-                                    state.chirp2TotalSamples = (sampleRate * (0.18 + nextUnitFloat() * 0.08)).toInt().coerceAtLeast(1)
-                                    state.chirp2ActiveSamples = state.chirp2TotalSamples
-                                    state.chirp2Pan = 0.35f + nextUnitFloat() * 0.55f
-                                    val minPause = 2.6 - cricketActivity * 1.4
-                                    state.chirp2Cooldown = (sampleRate * (minPause + nextUnitFloat() * 2.2)).toInt()
-                                }
-                            }
-                        }
-
-                        sampleL = state.lpL * airGain + cL
-                        sampleR = state.lpR * airGain + cR
-                    }
-
-                    SoundType.FIRE -> {
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.022f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef1
-
-                        if (nextUnitFloat() < slot.coef2) {
-                            val pan = nextUnitFloat()
-                            val burst = 0.28f + nextUnitFloat() * 0.58f
-                            state.crackleEnvL = burst * (1f - pan * 0.7f)
-                            state.crackleEnvR = burst * (0.3f + pan * 0.7f)
-                        }
-                        if (nextUnitFloat() < slot.coef3) {
-                            if ((nextXorShift() and 1) == 0) state.popEnvL = 0.38f + nextUnitFloat() * 0.48f
-                            else state.popEnvR = 0.38f + nextUnitFloat() * 0.48f
-                        }
-
-                        var cL = 0f; var cR = 0f
-                        if (state.crackleEnvL > 0.0005f || state.popEnvL > 0.0005f) {
-                            state.crackleEnvL *= decayCrackleFire
-                            state.popEnvL *= decayPopFire
-                            val raw = nextSignedFloat()
-                            cL = raw * (state.crackleEnvL * 0.36f + state.popEnvL * 0.44f)
-                        }
-                        if (state.crackleEnvR > 0.0005f || state.popEnvR > 0.0005f) {
-                            state.crackleEnvR *= decayCrackleFire
-                            state.popEnvR *= decayPopFire
-                            val raw = nextSignedFloat()
-                            cR = raw * (state.crackleEnvR * 0.36f + state.popEnvR * 0.44f)
-                        }
-                        sampleL = state.lpL * 1.38f + cL
-                        sampleR = state.lpR * 1.38f + cR
-                    }
-
-                    SoundType.FAN_HUM -> {
-                        // Subtle blade-pass whoosh adds real mechanical fan texture
-                        state.motorPhase2 += slot.doubleParam2
-                        if (state.motorPhase2 >= TWO_PI) state.motorPhase2 -= TWO_PI
-                        val bladeWhoosh = 0.90f + 0.10f * DspMath.fastSin(state.motorPhase2)
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.75f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.75f)
-                        state.lpL += (pL - state.lpL) * slot.coef1
-                        state.lpR += (pR - state.lpR) * slot.coef1
-
-                        state.motorPhase += slot.doubleParam1
-                        if (state.motorPhase >= TWO_PI) state.motorPhase -= TWO_PI
-                        val hum = (DspMath.fastSin(state.motorPhase) * 0.032f + DspMath.fastSin(state.motorPhase * 2.0) * 0.015f) *
-                            (0.3f + slot.secondary * 0.7f)
-
-                        sampleL = state.lpL * 0.24f * bladeWhoosh + hum
-                        sampleR = state.lpR * 0.24f * bladeWhoosh + hum
-                    }
-
-                    SoundType.TRAIN_CABIN -> {
-                        state.wavePhase += TWO_PI * 0.08 * invSampleRate
-                        if (state.wavePhase >= TWO_PI) state.wavePhase -= TWO_PI
-                        val trackSwell = 0.92f + 0.08f * DspMath.fastSin(state.wavePhase)
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.022f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef1
-
-                        val cycleSamples = slot.intParam1
-                        state.railSampleCounter = (state.railSampleCounter + 1) % cycleSamples
-                        if (state.railSampleCounter == 0 || state.railSampleCounter == doubleGapSamples) {
-                            state.railPulseEnv = 0.48f + slot.primary * 0.26f
-                        }
-                        state.railPulseEnv *= decayRailPulse
-
-                        val bodyGain = (1.18f + state.railPulseEnv * 0.68f) * trackSwell
-                        sampleL = (state.lpL * 0.85f + state.lpR * 0.15f) * bodyGain
-                        sampleR = (state.lpR * 0.85f + state.lpL * 0.15f) * bodyGain
-                    }
-
-                    SoundType.RAIN_ON_ROOF -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.78f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.78f)
-                        state.lpL += (pL - state.lpL) * slot.coef1
-                        state.lpR += (pR - state.lpR) * slot.coef1
-
-                        val f = slot.coef2
-                        state.bpLowL += f * state.bpBandL
-                        state.bpBandL += f * (pL - state.bpLowL - 0.55f * state.bpBandL)
-                        state.bpLowR += f * state.bpBandR
-                        state.bpBandR += f * (pR - state.bpLowR - 0.55f * state.bpBandR)
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        state.brownL = (state.brownL + pinkBrownStep * wL) / (1f + pinkBrownStep)
-                        state.brownR = (state.brownR + pinkBrownStep * wR) / (1f + pinkBrownStep)
-
-                        if (nextUnitFloat() < slot.coef3) {
-                            voices.triggerDropVoice(
-                                state = state,
-                                amp = 0.045f + nextUnitFloat() * 0.07f,
-                                pan = nextUnitFloat(),
-                                freq = 310.0 + nextUnitFloat() * 560.0,
-                                chirpPerSample = -0.015 * dtScale,
-                                panSpread = 0.70f
-                            )
-                        }
-                        voices.stepThreeDropVoices(state, decayDropRoof, decayDropRoof, decayDropRoof, pairScratch)
-                        val brownGain = brownRmsScale * (0.28f + slot.secondary * 0.55f)
-                        sampleL = state.lpL * 0.22f + state.bpBandL * 0.09f + state.brownL * brownGain + pairScratch[0]
-                        sampleR = state.lpR * 0.22f + state.bpBandR * 0.09f + state.brownR * brownGain + pairScratch[1]
-                    }
-
-                    SoundType.HEAVY_DOWNPOUR -> {
-                        state.windSampleCounter++
-                        if (state.windSampleCounter >= counter72ms) {
-                            state.windSampleCounter = 0
-                            state.windTarget1 = 0.75f + nextUnitFloat() * 0.30f
-                        }
-                        state.windMod1 += (state.windTarget1 - state.windMod1) * alphaDownpourMod
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.95f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.95f)
-                        state.lpL += (pL - state.lpL) * slot.coef1
-                        state.lpR += (pR - state.lpR) * slot.coef1
-                        state.hpL += (state.lpL - state.hpL) * alphaHpDownpour
-                        state.hpR += (state.lpR - state.hpR) * alphaHpDownpour
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.028f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-
-                        if (nextUnitFloat() < slot.coef2) {
-                            voices.triggerDropVoice(
-                                state = state,
-                                amp = 0.042f + nextUnitFloat() * 0.08f,
-                                pan = nextUnitFloat(),
-                                freq = 750.0 + nextUnitFloat() * 1900.0,
-                                chirpPerSample = 0.0,
-                                panSpread = 0.68f
-                            )
-                        }
-                        voices.stepThreeDropVoices(state, decayDropLightRain, decayDropLightRain, decayDropLightRain, pairScratch)
-                        val washGain = (0.24f + slot.primary * 0.16f) * state.windMod1
-                        val rushGain = brownRmsScale * (0.45f + slot.secondary * 0.65f)
-                        sampleL = (state.lpL - state.hpL) * washGain + state.brownL * rushGain + pairScratch[0]
-                        sampleR = (state.lpR - state.hpR) * washGain + state.brownR * rushGain + pairScratch[1]
-                    }
-
-                    SoundType.WATERFALL -> {
-                        state.wavePhase += slot.doubleParam1
-                        if (state.wavePhase >= TWO_PI) state.wavePhase -= TWO_PI
-                        val breath = 0.91f + 0.09f * DspMath.fastSin(state.wavePhase)
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.028f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef1
-
-                        val pL = nextPinkL(state, wL * 0.62f)
-                        val pR = nextPinkR(state, wR * 0.62f)
-                        state.lp2L += (pL - state.lp2L) * slot.coef2
-                        state.lp2R += (pR - state.lp2R) * slot.coef2
-                        state.hpL += (state.lp2L - state.hpL) * alphaHpWaterfall
-                        state.hpR += (state.lp2R - state.hpR) * alphaHpWaterfall
-
-                        val roarGain = 0.88f + slot.primary * 0.64f
-                        val mistGain = 0.08f + slot.secondary * 0.22f
-                        sampleL = (state.lpL * roarGain + (state.lp2L - state.hpL) * mistGain) * breath
-                        sampleR = (state.lpR * roarGain + (state.lp2R - state.hpR) * mistGain) * breath
-                    }
-
-                    SoundType.BLIZZARD_WIND -> {
-                        state.windSampleCounter++
-                        if (state.windSampleCounter >= counter80ms) {
-                            state.windSampleCounter = 0
-                            if (nextUnitFloat() < slot.coef2) state.windTarget1 = 0.25f + nextUnitFloat() * 0.75f
-                            if (nextUnitFloat() < 0.32f) state.windTarget2 = 0.20f + nextUnitFloat() * 0.80f
-                        }
-                        state.windMod1 += (state.windTarget1 - state.windMod1) * alphaBlizzardMod1
-                        state.windMod2 += (state.windTarget2 - state.windMod2) * alphaBlizzardMod2
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.75f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.75f)
-
-                        val howlHz = (210f + state.windMod1 * (240f + slot.primary * 420f)).coerceIn(140f, 1100f)
-                        val f1 = 2f * DspMath.fastSin(PI * howlHz * invSampleRate)
-                        state.bpLowL += f1 * state.bpBandL
-                        state.bpBandL += f1 * (pL - state.bpLowL - slot.coef1 * state.bpBandL)
-                        state.bpLowR += f1 * state.bpBandR
-                        state.bpBandR += f1 * (pR - state.bpLowR - slot.coef1 * state.bpBandR)
-
-                        val whistleHz = (540f + state.windMod2 * (260f + slot.primary * 460f)).coerceIn(300f, 1600f)
-                        val f2 = 2f * DspMath.fastSin(PI * whistleHz * invSampleRate)
-                        state.bpLow2L += f2 * state.bpBand2L
-                        state.bpBand2L += f2 * (pL - state.bpLow2L - 0.16f * state.bpBand2L)
-                        state.bpLow2R += f2 * state.bpBand2R
-                        state.bpBand2R += f2 * (pR - state.bpLow2R - 0.16f * state.bpBand2R)
-
-                        val rawSleetL = (nextUnitFloat() - nextUnitFloat()) * 0.35f
-                        val rawSleetR = (nextUnitFloat() - nextUnitFloat()) * 0.35f
-                        state.hpL += (rawSleetL - state.hpL) * alphaSleetHp
-                        state.hpR += (rawSleetR - state.hpR) * alphaSleetHp
-                        val sleetGain = (0.04f + slot.secondary * 0.18f) * (0.45f + 0.55f * state.windMod1)
-
-                        val windGain = 0.14f + slot.primary * 0.11f
-                        val whistleGain = windGain * 0.42f * state.windMod2
-                        sampleL = state.bpBandL * windGain + state.bpBand2L * whistleGain + (rawSleetL - state.hpL) * sleetGain
-                        sampleR = state.bpBandR * windGain + state.bpBand2R * whistleGain + (rawSleetR - state.hpR) * sleetGain
-                    }
-
-                    SoundType.RUSTLING_LEAVES -> {
-                        state.windSampleCounter++
-                        if (state.windSampleCounter >= counter72ms) {
-                            state.windSampleCounter = 0
-                            state.windTarget1 = 0.25f + nextUnitFloat() * 0.75f
-                            state.windTarget2 = 0.20f + nextUnitFloat() * 0.80f
-                        }
-                        state.windMod1 += (state.windTarget1 - state.windMod1) * alphaLeavesMod1
-                        state.windMod2 += (state.windTarget2 - state.windMod2) * alphaLeavesMod2
-
-                        if (nextUnitFloat() < slot.coef2) {
-                            val pan = nextUnitFloat()
-                            val burst = 0.30f + nextUnitFloat() * 0.65f
-                            state.crackleEnvL = (state.crackleEnvL + burst * (1f - pan * 0.65f)).coerceAtMost(1f)
-                            state.crackleEnvR = (state.crackleEnvR + burst * (0.35f + pan * 0.65f)).coerceAtMost(1f)
-                        }
-                        state.crackleEnvL *= decayCrackleLeaves
-                        state.crackleEnvR *= decayCrackleLeaves
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.82f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.82f)
-                        val f = slot.coef1
-                        state.bpLowL += f * state.bpBandL
-                        state.bpBandL += f * (pL - state.bpLowL - 0.55f * state.bpBandL)
-                        state.bpLowR += f * state.bpBandR
-                        state.bpBandR += f * (pR - state.bpLowR - 0.55f * state.bpBandR)
-
-                        sampleL = state.bpBandL * (0.20f * (0.35f + 0.45f * state.windMod1 + 0.55f * state.crackleEnvL))
-                        sampleR = state.bpBandR * (0.20f * (0.35f + 0.45f * state.windMod2 + 0.55f * state.crackleEnvR))
-                    }
-
-                    SoundType.POND_FROGS -> {
-                        val frogActivity = slot.primary
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        state.brownL = (state.brownL + pinkBrownStep * wL) / (1f + pinkBrownStep)
-                        state.brownR = (state.brownR + pinkBrownStep * wR) / (1f + pinkBrownStep)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef1
-                        val waterGain = 0.38f + slot.secondary * 0.42f
-                        var frogL = 0f; var frogR = 0f
-
-                        if (previewNow) {
-                            state.eventCooldown = 0
-                        }
-                        if (frogActivity > 0.02f || previewNow) {
-                            if (state.eventActiveSamples > 0) {
-                                val progress = 1f - (state.eventActiveSamples.toFloat() / state.eventTotalSamples.toFloat())
-                                val bellEnv = DspMath.fastSin(progress * PI)
-                                val ribbitPulse = 0.55f + 0.45f * DspMath.fastSin(progress * 10.0 * PI)
-                                val glide = 1.0 - 0.14 * progress
-                                state.auxPhase1 += TWO_PI * state.auxFreq1 * glide * invSampleRate
-                                if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                                val rawCall = DspMath.fastSin(state.auxPhase1) * 0.65f + DspMath.fastSin(state.auxPhase1 * 2.0) * 0.25f
-                                state.lp2L += (rawCall - state.lp2L) * alphaFrogLp
-                                val tone = state.lp2L * bellEnv * ribbitPulse * (0.09f + frogActivity * 0.09f)
-                                frogL = tone * (1f - state.eventPan * 0.72f)
-                                frogR = tone * (0.28f + state.eventPan * 0.72f)
-                                state.eventActiveSamples--
-                            } else if (state.subBurstRemaining > 0) {
-                                state.subBurstCooldown--
-                                if (state.subBurstCooldown <= 0) {
-                                    state.subBurstRemaining--
-                                    state.eventTotalSamples = (sampleRate * (0.14 + nextUnitFloat() * 0.07)).toInt().coerceAtLeast(1)
-                                    state.eventActiveSamples = state.eventTotalSamples
-                                    state.subBurstCooldown = (sampleRate * (0.18 + nextUnitFloat() * 0.14)).toInt().coerceAtLeast(1)
-                                }
-                            } else {
-                                state.eventCooldown--
-                                if (state.eventCooldown <= 0) {
-                                    state.eventPan = 0.15f + nextUnitFloat() * 0.70f
-                                    state.auxFreq1 = 98.0 + nextUnitFloat() * 68.0
-                                    state.subBurstRemaining = 1 + nextIntBound(3)
-                                    state.subBurstCooldown = 1
-                                    val minPause = 2.6 - frogActivity * 1.8
-                                    state.eventCooldown = (sampleRate * (minPause + nextUnitFloat() * 2.4)).toInt()
-                                }
-                            }
-                        }
-                        sampleL = state.lpL * waterGain + frogL
-                        sampleR = state.lpR * waterGain + frogR
-                    }
-
-                    SoundType.SUMMER_CICADAS -> {
-                        state.wavePhase += slot.doubleParam1
-                        state.wavePhase2 += slot.doubleParam2
-                        if (state.wavePhase >= TWO_PI) state.wavePhase -= TWO_PI
-                        if (state.wavePhase2 >= TWO_PI) state.wavePhase2 -= TWO_PI
-                        val pulseEnvL = 0.42f + 0.58f * ((1f - DspMath.fastCos(state.wavePhase)) * 0.5f)
-                        val pulseEnvR = 0.42f + 0.58f * ((1f - DspMath.fastCos(state.wavePhase2 + 0.8)) * 0.5f)
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        val f = slot.coef1
-                        state.bpLowL += f * state.bpBandL
-                        state.bpBandL += f * (pL - state.bpLowL - 0.30f * state.bpBandL)
-                        state.bpLowR += f * state.bpBandR
-                        state.bpBandR += f * (pR - state.bpLowR - 0.30f * state.bpBandR)
-
-                        state.auxPhase1 += TWO_PI * 3380.0 * invSampleRate
-                        state.auxPhase2 += TWO_PI * 3840.0 * invSampleRate
-                        if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                        if (state.auxPhase2 >= TWO_PI) state.auxPhase2 -= TWO_PI
-                        val shimmer = (DspMath.fastSin(state.auxPhase1) + DspMath.fastSin(state.auxPhase2)) * 0.013f
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        state.brownL = (state.brownL + pinkBrownStep * wL) / (1f + pinkBrownStep)
-                        state.brownR = (state.brownR + pinkBrownStep * wR) / (1f + pinkBrownStep)
-
-                        val bGain = 0.38f * brownRmsScale
-                        sampleL = state.brownL * bGain + state.bpBandL * ((0.08f + slot.secondary * 0.07f) * pulseEnvL) + shimmer * pulseEnvL
-                        sampleR = state.brownR * bGain + state.bpBandR * ((0.08f + slot.secondary * 0.07f) * pulseEnvR) + shimmer * pulseEnvR
-                    }
-
-                    SoundType.HEARTBEAT -> {
-                        val cycleSamples = slot.intParam1
-                        if (state.cycleCounter == 0) {
-                            state.auxEnv1 = 1f
-                            state.auxFreq1 = 68.0
-                        } else if (state.cycleCounter == slot.intParam2) {
-                            state.auxEnv2 = 0.68f
-                            state.auxFreq2 = 82.0
-                        }
-                        state.cycleCounter = (state.cycleCounter + 1) % cycleSamples
-
-                        var thump = 0f
-                        if (state.auxEnv1 > 0.0005f) {
-                            state.auxFreq1 += (38.0 - state.auxFreq1) * (0.0008 * dtScale)
-                            state.auxPhase1 += TWO_PI * state.auxFreq1 * invSampleRate
-                            if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                            thump += DspMath.fastSin(state.auxPhase1) * state.auxEnv1
-                            state.auxEnv1 *= decayLub
-                        }
-                        if (state.auxEnv2 > 0.0005f) {
-                            state.auxFreq2 += (45.0 - state.auxFreq2) * (0.0010 * dtScale)
-                            state.auxPhase2 += TWO_PI * state.auxFreq2 * invSampleRate
-                            if (state.auxPhase2 >= TWO_PI) state.auxPhase2 -= TWO_PI
-                            thump += DspMath.fastSin(state.auxPhase2) * state.auxEnv2
-                            state.auxEnv2 *= decayDub
-                        }
-                        thump *= (0.30f + slot.secondary * 0.24f)
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.016f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * alphaHeartbeatLp
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * alphaHeartbeatLp
-
-                        val airGain = 0.14f + slot.secondary * 0.22f
-                        sampleL = thump + state.lpL * airGain
-                        sampleR = thump + state.lpR * airGain
-                    }
-
-                    SoundType.AIRPLANE_CABIN -> {
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.025f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef1
-
-                        val pL = nextPinkL(state, wL * 0.65f)
-                        val pR = nextPinkR(state, wR * 0.65f)
-                        state.lp2L += (pL - state.lp2L) * slot.coef2
-                        state.lp2R += (pR - state.lp2R) * slot.coef2
-
-                        // Dual slightly detuned turbine hums for authentic wide cabin feel
-                        state.motorPhase += slot.doubleParam1
-                        state.motorPhase2 += slot.doubleParam2
-                        if (state.motorPhase >= 2.0 * TWO_PI) state.motorPhase -= 2.0 * TWO_PI
-                        if (state.motorPhase2 >= TWO_PI) state.motorPhase2 -= TWO_PI
-                        val turbineScale = 0.4f + slot.primary * 0.6f
-                        val engineL = (DspMath.fastSin(state.motorPhase) * 0.026f + DspMath.fastSin(state.motorPhase2) * 0.012f) * turbineScale
-                        val engineR = (DspMath.fastSin(state.motorPhase + 0.22) * 0.026f + DspMath.fastSin(state.motorPhase2 - 0.18) * 0.012f) * turbineScale
-
-                        val rGain = 0.95f + slot.primary * 0.45f
-                        val aGain = 0.06f + slot.secondary * 0.15f
-                        sampleL = state.lpL * rGain + state.lp2L * aGain + engineL
-                        sampleR = state.lpR * rGain + state.lp2R * aGain + engineR
-                    }
-
-                    SoundType.CAR_IN_RAIN -> {
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        state.brownL = (state.brownL + brownStep * wL) / (1f + brownStep)
-                        state.brownR = (state.brownR + brownStep * wR) / (1f + brownStep)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef1
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        state.lp2L += (pL - state.lp2L) * slot.coef2
-                        state.lp2R += (pR - state.lp2R) * slot.coef2
-
-                        if (nextUnitFloat() < slot.coef3) {
-                            voices.triggerDropVoice(
-                                state = state,
-                                amp = 0.036f + nextUnitFloat() * 0.056f,
-                                pan = nextUnitFloat(),
-                                freq = 600.0 + nextUnitFloat() * 920.0,
-                                chirpPerSample = -0.012 * dtScale,
-                                panSpread = 0.76f
-                            )
-                        }
-                        voices.stepThreeDropVoices(state, decayDropRoof, decayDropRoof, decayDropRoof, pairScratch)
-                        val roadGain = 0.75f + slot.primary * 0.65f
-                        val glassGain = 0.06f + slot.secondary * 0.16f
-                        sampleL = state.lpL * roadGain + state.lp2L * glassGain + pairScratch[0]
-                        sampleR = state.lpR * roadGain + state.lp2R * glassGain + pairScratch[1]
-                    }
-
-                    SoundType.SPACESHIP_HUM -> {
-                        state.auxPhase1 += slot.doubleParam1
-                        state.auxPhase2 += slot.doubleParam2
-                        state.auxPhase3 += slot.doubleParam1 * 2.0
-                        state.auxPhase4 += slot.doubleParam1 * 3.0 + TWO_PI * 0.2 * invSampleRate
-                        if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                        if (state.auxPhase2 >= TWO_PI) state.auxPhase2 -= TWO_PI
-                        if (state.auxPhase3 >= TWO_PI) state.auxPhase3 -= TWO_PI
-                        if (state.auxPhase4 >= TWO_PI) state.auxPhase4 -= TWO_PI
-
-                        val h2 = DspMath.fastSin(state.auxPhase3) * 0.05f
-                        val coreL = DspMath.fastSin(state.auxPhase1) * 0.14f + h2
-                        val coreR = DspMath.fastSin(state.auxPhase2) * 0.14f + h2
-                        val shimmer = DspMath.fastSin(state.auxPhase4) * 0.048f * slot.secondary
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.018f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * alphaSpaceshipLp
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * alphaSpaceshipLp
-
-                        val cGain = 0.65f + slot.primary * 0.45f
-                        sampleL = coreL * cGain + shimmer + state.lpL * 0.56f
-                        sampleR = coreR * cGain + shimmer + state.lpR * 0.56f
-                    }
-
-                    SoundType.WASHING_MACHINE -> {
-                        state.wavePhase += slot.doubleParam1
-                        if (state.wavePhase >= TWO_PI) state.wavePhase -= TWO_PI
-                        val swish = 0.32f + 0.68f * ((1f - DspMath.fastCos(state.wavePhase)) * 0.5f)
-                        // Subtle water splash pulse synchronized to the crest of the tumble
-                        val splashPulse = (swish - 0.68f).coerceAtLeast(0f) * 2.2f
-
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.72f)
-                        val f = slot.coef1
-                        state.bpLowL += f * state.bpBandL
-                        state.bpBandL += f * (pL - state.bpLowL - 0.55f * state.bpBandL)
-                        state.bpLowR += f * state.bpBandR
-                        state.bpBandR += f * (pR - state.bpLowR - 0.55f * state.bpBandR)
-
-                        state.motorPhase += slot.doubleParam2
-                        if (state.motorPhase >= TWO_PI) state.motorPhase -= TWO_PI
-                        val drumHum = (DspMath.fastSin(state.motorPhase) * 0.042f + DspMath.fastSin(state.motorPhase * 2.0) * 0.016f) *
-                            (0.4f + slot.secondary * 0.6f)
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        state.brownL = (state.brownL + pinkBrownStep * wL) / (1f + pinkBrownStep)
-                        state.brownR = (state.brownR + pinkBrownStep * wR) / (1f + pinkBrownStep)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * slot.coef2
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * slot.coef2
-
-                        val swishGain = 0.18f * swish + 0.09f * splashPulse
-                        sampleL = state.bpBandL * swishGain + state.lpL * 0.85f + drumHum
-                        sampleR = state.bpBandR * swishGain + state.lpR * 0.85f + drumHum
-                    }
-
-                    SoundType.CLOCK_TICK -> {
-                        if (previewNow || state.cycleCounter == 0) {
-                            state.auxEnv1 = 1f
-                            state.auxEnv2 = 0.85f // woody escapement click transient
-                            state.tickIsTock = !state.tickIsTock
-                            state.auxFreq1 = if (state.tickIsTock) 640.0 else 790.0
-                            state.auxFreq2 = if (state.tickIsTock) 300.0 else 360.0
-                        }
-                        state.cycleCounter = (state.cycleCounter + 1) % slot.intParam1
-
-                        val pAir = (nextUnitFloat() - nextUnitFloat()) * 0.008f
-                        if (state.auxEnv1 > 0.0002f) {
-                            state.auxPhase1 += TWO_PI * state.auxFreq1 * invSampleRate
-                            state.auxPhase2 += TWO_PI * state.auxFreq2 * invSampleRate
-                            if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                            if (state.auxPhase2 >= TWO_PI) state.auxPhase2 -= TWO_PI
-
-                            val click = nextSignedFloat() * state.auxEnv2 * 0.18f
-                            state.auxEnv2 *= decayTickTransient
-                            val rawTick = (DspMath.fastSin(state.auxPhase1) * 0.55f + DspMath.fastSin(state.auxPhase2) * 0.45f) *
-                                state.auxEnv1 + click
-                            state.auxEnv1 *= decayTick
-
-                            state.lpL += (rawTick - state.lpL) * slot.coef1
-                            state.lpR += (rawTick - state.lpR) * slot.coef1
-                            val panBias = if (state.tickIsTock) 0.56f else 0.44f
-                            sampleL = state.lpL * (0.48f * (1.15f - panBias)) + pAir
-                            sampleR = state.lpR * (0.48f * (0.15f + panBias)) + pAir
-                        } else {
-                            state.auxEnv1 = 0f
-                            sampleL = pAir
-                            sampleR = pAir
-                        }
-                    }
-
-                    SoundType.PELLET_STOVE -> {
-                        val blowerHumLevel = slot.primary
-                        val pelletDropRate = slot.secondary
-
-                        val wL = nextSignedFloat()
-                        val wR = nextSignedFloat()
-                        val step = 0.021f * dtScaleF
-                        state.brownL = (state.brownL + step * wL) / (1f + step)
-                        state.brownR = (state.brownR + step * wR) / (1f + step)
-                        state.lpL += (state.brownL * brownRmsScale - state.lpL) * alphaPelletLp1
-                        state.lpR += (state.brownR * brownRmsScale - state.lpR) * alphaPelletLp1
-
-                        val pL = nextPinkL(state, wL * 0.45f)
-                        val pR = nextPinkR(state, wR * 0.45f)
-                        state.lp2L += (pL - state.lp2L) * alphaPelletLp2
-                        state.lp2R += (pR - state.lp2R) * alphaPelletLp2
-
-                        if (nextUnitFloat() < 0.00028f * probScale) {
-                            val pan = nextUnitFloat()
-                            val burst = 0.16f + nextUnitFloat() * 0.25f
-                            state.crackleEnvL = burst * (1f - pan * 0.6f)
-                            state.crackleEnvR = burst * (0.4f + pan * 0.6f)
-                        }
-                        state.crackleEnvL *= decayCracklePellet
-                        state.crackleEnvR *= decayCracklePellet
-                        val fireL = state.lpL * 0.88f + state.lp2L * 0.10f + wL * state.crackleEnvL * 0.07f
-                        val fireR = state.lpR * 0.88f + state.lp2R * 0.10f + wR * state.crackleEnvR * 0.07f
-
-                        state.cycleCounter = (state.cycleCounter + 1) % augerCycleSamples
-                        val targetAugerEnv = if (state.cycleCounter < augerActiveSamples) 1f else 0f
-                        state.auxEnv1 += (targetAugerEnv - state.auxEnv1) * alphaPelletAuger
-
-                        state.motorPhase += slot.doubleParam1
-                        if (state.motorPhase >= 5.0 * TWO_PI) state.motorPhase -= 5.0 * TWO_PI
-                        val steadyFanHum = DspMath.fastSin(state.motorPhase * 0.6) * 0.015f * (0.25f + blowerHumLevel * 0.55f)
-                        val periodicAugerHum = if (state.auxEnv1 > 0.001f) {
-                            (DspMath.fastSin(state.motorPhase) * 0.042f + DspMath.fastSin(state.motorPhase * 2.0) * 0.018f) *
-                                state.auxEnv1 * (0.15f + blowerHumLevel * 0.85f)
-                        } else 0f
-
-                        if (previewNow) {
-                            state.subBurstRemaining = 3
-                            state.subBurstCooldown = 1
-                        }
-                        if (pelletDropRate > 0.02f || previewNow) {
-                            if (state.subBurstRemaining > 0) {
-                                state.subBurstCooldown--
-                                if (state.subBurstCooldown <= 0) {
-                                    state.subBurstRemaining--
-                                    val pan = 0.25f + nextUnitFloat() * 0.50f
-                                    val amp = 0.10f + nextUnitFloat() * 0.11f
-                                    state.dropAmpL = amp * (1f - pan * 0.65f)
-                                    state.dropAmpR = amp * (0.35f + pan * 0.65f)
-                                    state.dropFreq = 980.0 + nextUnitFloat() * 1150.0
-                                    state.drop2AmpL = state.dropAmpL * 0.45f
-                                    state.drop2AmpR = state.dropAmpR * 0.45f
-                                    state.drop2Freq = state.dropFreq * 1.68
-                                    state.subBurstCooldown = (sampleRate * (0.065 + nextUnitFloat() * 0.11)).toInt().coerceAtLeast(1)
-                                }
-                            } else {
-                                state.eventCooldown--
-                                if (state.eventCooldown <= 0) {
-                                    state.subBurstRemaining = 1 + nextIntBound(3)
-                                    state.subBurstCooldown = 1
-                                    val minWait = 3.2 - pelletDropRate * 2.2
-                                    state.eventCooldown = (sampleRate * (minWait + nextUnitFloat() * 2.6)).toInt()
-                                }
-                            }
-                        }
-
-                        var clinkL = 0f; var clinkR = 0f
-                        if (state.dropAmpL > 0.00015f || state.dropAmpR > 0.00015f ||
-                            state.drop2AmpL > 0.00015f || state.drop2AmpR > 0.00015f
-                        ) {
-                            state.dropPhase += TWO_PI * state.dropFreq * invSampleRate
-                            state.drop2Phase += TWO_PI * state.drop2Freq * invSampleRate
-                            if (state.dropPhase >= TWO_PI) state.dropPhase -= TWO_PI
-                            if (state.drop2Phase >= TWO_PI) state.drop2Phase -= TWO_PI
-                            val s1 = DspMath.fastSin(state.dropPhase)
-                            val s2 = DspMath.fastSin(state.drop2Phase)
-                            val pelletTink = s1 * 0.72f + s2 * 0.28f
-                            clinkL = pelletTink * state.dropAmpL + s2 * state.drop2AmpL * 0.4f
-                            clinkR = pelletTink * state.dropAmpR + s2 * state.drop2AmpR * 0.4f
-                            state.dropAmpL *= decayDropPellet1
-                            state.dropAmpR *= decayDropPellet1
-                            state.drop2AmpL *= decayDropPellet2
-                            state.drop2AmpR *= decayDropPellet2
-                        }
-
-                        val humTotal = steadyFanHum + periodicAugerHum
-                        sampleL = fireL + humTotal + clinkL
-                        sampleR = fireR + humTotal + clinkR
-                    }
-
-                    SoundType.SINGING_BOWL -> {
-                        if (previewNow) state.eventCooldown = 0 else state.eventCooldown--
-                        if (state.eventCooldown <= 0) {
-                            state.auxFreq1 = when (nextIntBound(4)) {
-                                0 -> 216.0
-                                1 -> 243.0
-                                2 -> 270.0
-                                else -> 288.0
-                            }
-                            state.auxEnv2 = 1f
-                            state.eventPan = 0.30f + nextUnitFloat() * 0.40f
-                            val intervalSec = 13.0 - slot.primary * 7.5
-                            state.eventCooldown = (sampleRate * (intervalSec + nextUnitFloat() * 3.0)).toInt()
-                        }
-
-                        if (state.auxEnv2 > 0.01f) {
-                            state.auxEnv1 += (1f - state.auxEnv1) * alphaBowlAttack
-                            if (state.auxEnv1 >= 0.94f) state.auxEnv2 = 0f
-                        } else {
-                            state.auxEnv1 *= slot.coef1
-                        }
-
-                        if (state.auxEnv1 > 0.0001f || state.auxEnv2 > 0.01f) {
-                            // Dual detuned partials emulate the authentic spinning Tibetan bowl shimmer
-                            state.auxPhase1 += TWO_PI * state.auxFreq1 * invSampleRate
-                            state.auxPhase2 += TWO_PI * (state.auxFreq1 * 1.0038) * invSampleRate
-                            state.auxPhase3 += TWO_PI * (state.auxFreq1 * 2.756) * invSampleRate
-                            state.auxPhase4 += TWO_PI * (state.auxFreq1 * 5.404) * invSampleRate
-                            state.auxPhase5 += TWO_PI * 1.2 * invSampleRate
-                            if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                            if (state.auxPhase2 >= TWO_PI) state.auxPhase2 -= TWO_PI
-                            if (state.auxPhase3 >= TWO_PI) state.auxPhase3 -= TWO_PI
-                            if (state.auxPhase4 >= TWO_PI) state.auxPhase4 -= TWO_PI
-                            if (state.auxPhase5 >= TWO_PI) state.auxPhase5 -= TWO_PI
-
-                            val shimmer = 0.90f + 0.10f * DspMath.fastSin(state.auxPhase5)
-                            val overtoneFade = (state.auxEnv1 * state.auxEnv1).coerceIn(0f, 1f)
-                            val overtones = DspMath.fastSin(state.auxPhase3) * 0.068f * overtoneFade +
-                                DspMath.fastSin(state.auxPhase4) * 0.022f * overtoneFade
-                            val toneL = (DspMath.fastSin(state.auxPhase1) * 0.24f * state.auxEnv1 + overtones) * shimmer
-                            val toneR = (DspMath.fastSin(state.auxPhase2) * 0.24f * state.auxEnv1 + overtones) * shimmer
-                            sampleL = toneL * (1.08f - state.eventPan * 0.24f)
-                            sampleR = toneR * (0.84f + state.eventPan * 0.24f)
-                        }
-                    }
-
-                    SoundType.WIND_CHIMES -> {
-                        val pL = nextPinkL(state, (nextUnitFloat() - nextUnitFloat()) * 0.5f)
-                        val pR = nextPinkR(state, (nextUnitFloat() - nextUnitFloat()) * 0.5f)
-                        state.lpL += (pL - state.lpL) * alphaWindChimesAir
-                        state.lpR += (pR - state.lpR) * alphaWindChimesAir
-
-                        if (previewNow) state.eventCooldown = 0 else state.eventCooldown--
-                        if (state.eventCooldown <= 0) {
-                            val note = when (nextIntBound(6)) {
-                                0 -> 523.25
-                                1 -> 587.33
-                                2 -> 659.25
-                                3 -> 783.99
-                                4 -> 880.0
-                                else -> 1046.50
-                            }
-                            val pan = 0.15f + nextUnitFloat() * 0.70f
-                            val amp = 0.095f + nextUnitFloat() * 0.075f
-                            // 3-voice polyphony so chimes shimmer together gracefully
-                            when {
-                                state.auxEnv1 <= state.auxEnv2 && state.auxEnv1 <= state.auxEnv3 -> {
-                                    state.auxFreq1 = note; state.auxEnv1 = amp
-                                    state.dropAmpL = 1f - pan * 0.65f; state.dropAmpR = 0.35f + pan * 0.65f
-                                }
-                                state.auxEnv2 <= state.auxEnv3 -> {
-                                    state.auxFreq2 = note; state.auxEnv2 = amp
-                                    state.drop2AmpL = 1f - pan * 0.65f; state.drop2AmpR = 0.35f + pan * 0.65f
-                                }
-                                else -> {
-                                    state.auxFreq3 = note; state.auxEnv3 = amp
-                                    state.drop3AmpL = 1f - pan * 0.65f; state.drop3AmpR = 0.35f + pan * 0.65f
-                                }
-                            }
-                            val minGap = 2.6 - slot.primary * 1.9
-                            state.eventCooldown = (sampleRate * (minGap + nextUnitFloat() * 1.8)).toInt()
-                        }
-
-                        var outL = state.lpL * 0.09f
-                        var outR = state.lpR * 0.09f
-                        val overtoneGain = 0.10f + slot.secondary * 0.16f
-
-                        if (state.auxEnv1 > 0.0001f) {
-                            state.auxPhase1 += TWO_PI * state.auxFreq1 * invSampleRate
-                            state.auxPhase2 += TWO_PI * (state.auxFreq1 * 2.003) * invSampleRate
-                            if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                            if (state.auxPhase2 >= TWO_PI) state.auxPhase2 -= TWO_PI
-                            val v1 = (DspMath.fastSin(state.auxPhase1) * 0.78f + DspMath.fastSin(state.auxPhase2) * overtoneGain) * state.auxEnv1
-                            outL += v1 * state.dropAmpL; outR += v1 * state.dropAmpR
-                            state.auxEnv1 *= decayChimeWind
-                        }
-                        if (state.auxEnv2 > 0.0001f) {
-                            state.auxPhase3 += TWO_PI * state.auxFreq2 * invSampleRate
-                            state.auxPhase4 += TWO_PI * (state.auxFreq2 * 2.002) * invSampleRate
-                            if (state.auxPhase3 >= TWO_PI) state.auxPhase3 -= TWO_PI
-                            if (state.auxPhase4 >= TWO_PI) state.auxPhase4 -= TWO_PI
-                            val v2 = (DspMath.fastSin(state.auxPhase3) * 0.78f + DspMath.fastSin(state.auxPhase4) * overtoneGain) * state.auxEnv2
-                            outL += v2 * state.drop2AmpL; outR += v2 * state.drop2AmpR
-                            state.auxEnv2 *= decayChimeWind
-                        }
-                        if (state.auxEnv3 > 0.0001f) {
-                            state.auxPhase5 += TWO_PI * state.auxFreq3 * invSampleRate
-                            state.auxPhase6 += TWO_PI * (state.auxFreq3 * 2.756) * invSampleRate
-                            if (state.auxPhase5 >= TWO_PI) state.auxPhase5 -= TWO_PI
-                            if (state.auxPhase6 >= TWO_PI) state.auxPhase6 -= TWO_PI
-                            val v3 = (DspMath.fastSin(state.auxPhase5) * 0.76f + DspMath.fastSin(state.auxPhase6) * (overtoneGain * 0.55f)) * state.auxEnv3
-                            outL += v3 * state.drop3AmpL; outR += v3 * state.drop3AmpR
-                            state.auxEnv3 *= decayChimeWind
-                        }
-                        sampleL = outL
-                        sampleR = outR
-                    }
-
-                    SoundType.WARM_DRONE_PAD -> {
-                        state.wavePhase += slot.doubleParam1
-                        if (state.wavePhase >= TWO_PI) state.wavePhase -= TWO_PI
-                        val swell = (1f - DspMath.fastCos(state.wavePhase)) * 0.5f
-                        val breath = (1f - slot.primary * 0.48f) + slot.primary * 0.48f * swell
-
-                        state.auxPhase1 += TWO_PI * 110.0 * invSampleRate
-                        state.auxPhase2 += TWO_PI * 164.81 * invSampleRate
-                        state.auxPhase3 += TWO_PI * 220.45 * invSampleRate
-                        state.auxPhase4 += TWO_PI * 219.55 * invSampleRate
-                        state.auxPhase5 += TWO_PI * 246.94 * invSampleRate
-                        state.auxPhase6 += TWO_PI * 329.63 * invSampleRate
-                        if (state.auxPhase1 >= TWO_PI) state.auxPhase1 -= TWO_PI
-                        if (state.auxPhase2 >= TWO_PI) state.auxPhase2 -= TWO_PI
-                        if (state.auxPhase3 >= TWO_PI) state.auxPhase3 -= TWO_PI
-                        if (state.auxPhase4 >= TWO_PI) state.auxPhase4 -= TWO_PI
-                        if (state.auxPhase5 >= TWO_PI) state.auxPhase5 -= TWO_PI
-                        if (state.auxPhase6 >= TWO_PI) state.auxPhase6 -= TWO_PI
-
-                        val common = DspMath.fastSin(state.auxPhase1) * 0.12f +
-                            DspMath.fastSin(state.auxPhase2) * 0.08f +
-                            (DspMath.fastSin(state.auxPhase5) * 0.048f + DspMath.fastSin(state.auxPhase6) * 0.032f) * slot.secondary
-                        val rawL = common + DspMath.fastSin(state.auxPhase3) * 0.065f
-                        val rawR = common + DspMath.fastSin(state.auxPhase4) * 0.065f
-
-                        // Gentle breathing lowpass sweep makes the pad feel alive and velvety
-                        val lpAlpha = (slot.coef1 * (0.65f + 0.65f * swell)).coerceIn(0.01f, 0.35f)
-                        state.lpL += (rawL - state.lpL) * lpAlpha
-                        state.lpR += (rawR - state.lpR) * lpAlpha
-                        sampleL = state.lpL * breath
-                        sampleR = state.lpR * breath
-                    }
-
-                    SoundType.BINAURAL_BEATS -> {
-                        state.currentFreqL += (slot.binauralLeft - state.currentFreqL) * alphaBinauralFreq
-                        state.currentFreqR += (slot.binauralRight - state.currentFreqR) * alphaBinauralFreq
-
-                        state.phaseL += TWO_PI * state.currentFreqL * invSampleRate
-                        state.phaseR += TWO_PI * state.currentFreqR * invSampleRate
-                        if (state.phaseL >= TWO_PI) state.phaseL -= TWO_PI
-                        if (state.phaseR >= TWO_PI) state.phaseR -= TWO_PI
-
-                        sampleL = DspMath.fastSin(state.phaseL) * 0.30f
-                        sampleR = DspMath.fastSin(state.phaseR) * 0.30f
-                    }
-
-                    SoundType.LOCAL_AUDIO -> Unit
-
-                    else -> {
-                        slot.previewRequested = previewNow
-                        voices.renderNewVoice(
-                            slot = slot,
-                            nextUnit = ::nextUnitFloat,
-                            nextSigned = ::nextSignedFloat,
-                            nextIntBound = ::nextIntBound,
-                            nextPinkL = ::nextPinkL,
-                            nextPinkR = ::nextPinkR,
-                            pairScratch = pairScratch,
-                            outPair = outPairScratch
-                        )
-                        slot.previewRequested = false
-                        sampleL = outPairScratch[0]
-                        sampleR = outPairScratch[1]
-                    }
-                }
-
-                val driftGain = if (organicDrift && slot.type != SoundType.BINAURAL_BEATS) {
-                    state.driftPhase += state.driftSpeed
-                    if (state.driftPhase >= TWO_PI) state.driftPhase -= TWO_PI
-                    1f - 0.18f * ((1f - DspMath.fastCos(state.driftPhase)) * 0.5f)
-                } else 1f
-
-                val breathMul = if (slot.breathSync) smoothedBreathGain else 1f
-                val layerAmp = state.smoothedGain * driftGain * breathMul
-                mixL += sampleL * layerAmp * state.smoothedPanGainL
-                mixR += sampleR * layerAmp * state.smoothedPanGainR
+                renderSlotToBuffers(slot, subCount)
+                slot.previewRequested = false
+                accumulateLayerBlock(
+                    slot = slot,
+                    srcL = layerBufL,
+                    srcR = layerBufR,
+                    dstL = mixBufL,
+                    dstR = mixBufR,
+                    count = subCount,
+                    organicDrift = organicDrift,
+                    breathStart = breathStart,
+                    breathStep = breathStep
+                )
             }
 
             if (chimeEnv > 0.0002f) {
-                chimePhase1 += chimeInc1
-                chimePhase2 += chimeInc2
-                if (chimePhase1 >= TWO_PI) chimePhase1 -= TWO_PI
-                if (chimePhase2 >= TWO_PI) chimePhase2 -= TWO_PI
-                val chimeSample = (DspMath.fastSin(chimePhase1) * 0.78f + DspMath.fastSin(chimePhase2) * 0.22f) * chimeEnv
-                chimeEnv *= decayChimeCue
-                mixL += chimeSample
-                mixR += chimeSample
+                applyChimeCue(mixBufL, mixBufR, subCount, chimeInc1, chimeInc2)
             } else {
                 chimeEnv = 0f
             }
 
-            val shapedL: Float
-            val shapedR: Float
             if (useWarmth) {
-                masterLpL += (mixL - masterLpL) * warmthAlpha
-                masterLpR += (mixR - masterLpR) * warmthAlpha
-                shapedL = masterLpL
-                shapedR = masterLpR
+                applyWarmthFilter(mixBufL, mixBufR, subCount, warmthAlpha)
             } else {
-                masterLpL = mixL
-                masterLpR = mixR
-                shapedL = mixL
-                shapedR = mixR
+                masterLpL = mixBufL[subCount - 1]
+                masterLpR = mixBufR[subCount - 1]
             }
 
-            val scaledL = shapedL * smoothedMasterGain
-            val scaledR = shapedR * smoothedMasterGain
-            val limitedL = DspMath.fastSoftClip(scaledL)
-            val limitedR = DspMath.fastSoftClip(scaledR)
-
-            val pcmL = (limitedL * 32767f).toInt().coerceIn(-32767, 32767).toShort()
-            val pcmR = (limitedR * 32767f).toInt().coerceIn(-32767, 32767).toShort()
-
-            val baseIdx = i * 2
-            outBuffer[baseIdx] = pcmL
-            outBuffer[baseIdx + 1] = pcmR
+            smoothMaster = writePcmBlock(outBuffer, offset, subCount, targetMasterGain, gainSmoothCoeff, smoothMaster)
+            offset += subCount
         }
+    }
+
+    private fun renderSlotToBuffers(slot: RenderSlot, count: Int) {
+        when {
+            classicVoices.handles(slot.type) ->
+                classicVoices.renderBlock(slot, this, pairScratch, layerBufL, layerBufR, count)
+            sleepVoices.handles(slot.type) ->
+                sleepVoices.renderBlock(slot, this, layerBufL, layerBufR, count)
+            slot.type == SoundType.LOCAL_AUDIO -> {
+                layerBufL.fill(0f, 0, count)
+                layerBufR.fill(0f, 0, count)
+            }
+            else ->
+                voices.renderNewVoiceBlock(slot, this, pairScratch, layerBufL, layerBufR, count)
+        }
+    }
+
+    private fun accumulateLayerBlock(
+        slot: RenderSlot,
+        srcL: FloatArray,
+        srcR: FloatArray,
+        dstL: FloatArray,
+        dstR: FloatArray,
+        count: Int,
+        organicDrift: Boolean,
+        breathStart: Float,
+        breathStep: Float
+    ) {
+        val state = slot.state
+        val doDrift = organicDrift && slot.type != SoundType.BINAURAL_BEATS
+        val doBreath = slot.breathSync
+
+        // Fast steady-state vector path (zero per-sample branches, trig, or smoothing)
+        if (!slot.smoothGain && !slot.smoothPanL && !slot.smoothPanR && !doDrift && !doBreath) {
+            val gL = state.smoothedGain * state.smoothedPanGainL
+            val gR = state.smoothedGain * state.smoothedPanGainR
+            for (i in 0 until count) {
+                dstL[i] += srcL[i] * gL
+                dstR[i] += srcR[i] * gR
+            }
+            return
+        }
+
+        // Control-rate linear interpolation for 24–62s organic drift (zero per-sample trig)
+        var drift = 1f
+        var driftStep = 0f
+        if (doDrift) {
+            val dStart = 1f - 0.18f * ((1f - DspMath.fastCos(state.driftPhase)) * 0.5f)
+            var nextPhase = state.driftPhase + state.driftSpeed * count
+            if (nextPhase >= TWO_PI) nextPhase -= TWO_PI
+            state.driftPhase = nextPhase
+            val dEnd = 1f - 0.18f * ((1f - DspMath.fastCos(nextPhase)) * 0.5f)
+            drift = dStart
+            driftStep = (dEnd - dStart) / count
+        }
+
+        // Branchless drift-only fast path for steady overnight layers
+        if (!slot.smoothGain && !slot.smoothPanL && !slot.smoothPanR && !doBreath) {
+            val gL = state.smoothedGain * state.smoothedPanGainL
+            val gR = state.smoothedGain * state.smoothedPanGainR
+            for (i in 0 until count) {
+                dstL[i] += srcL[i] * gL * drift
+                dstR[i] += srcR[i] * gR * drift
+                drift += driftStep
+            }
+            return
+        }
+
+        var g = state.smoothedGain
+        var pL = state.smoothedPanGainL
+        var pR = state.smoothedPanGainR
+        val tG = slot.targetGain
+        val tPL = slot.targetPanGainL
+        val tPR = slot.targetPanGainR
+        val coeff = layerGainCoeff
+        var smG = slot.smoothGain
+        var smPL = slot.smoothPanL
+        var smPR = slot.smoothPanR
+        var breath = if (doBreath) breathStart else 1f
+        val bStep = if (doBreath) breathStep else 0f
+
+        for (i in 0 until count) {
+            if (smG) {
+                val d = tG - g
+                if (abs(d) >= 0.00005f) g += d * coeff else { g = tG; smG = false }
+            }
+            if (smPL) {
+                val d = tPL - pL
+                if (abs(d) >= 0.00005f) pL += d * coeff else { pL = tPL; smPL = false }
+            }
+            if (smPR) {
+                val d = tPR - pR
+                if (abs(d) >= 0.00005f) pR += d * coeff else { pR = tPR; smPR = false }
+            }
+            val amp = g * drift * breath
+            dstL[i] += srcL[i] * amp * pL
+            dstR[i] += srcR[i] * amp * pR
+            drift += driftStep
+            breath += bStep
+        }
+        state.smoothedGain = g
+        state.smoothedPanGainL = pL
+        state.smoothedPanGainR = pR
+        slot.smoothGain = smG
+        slot.smoothPanL = smPL
+        slot.smoothPanR = smPR
+    }
+
+    private fun applyChimeCue(dstL: FloatArray, dstR: FloatArray, count: Int, inc1: Double, inc2: Double) {
+        var ph1 = chimePhase1
+        var ph2 = chimePhase2
+        var env = chimeEnv
+        val dec = decayChimeCue
+        for (i in 0 until count) {
+            if (env <= 0.0002f) { env = 0f; break }
+            ph1 += inc1; ph2 += inc2
+            if (ph1 >= TWO_PI) ph1 -= TWO_PI
+            if (ph2 >= TWO_PI) ph2 -= TWO_PI
+            val chime = (DspMath.fastSin(ph1) * 0.78f + DspMath.fastSin(ph2) * 0.22f) * env
+            dstL[i] += chime
+            dstR[i] += chime
+            env *= dec
+        }
+        chimePhase1 = ph1
+        chimePhase2 = ph2
+        chimeEnv = env
+    }
+
+    private fun applyWarmthFilter(bufL: FloatArray, bufR: FloatArray, count: Int, alpha: Float) {
+        var lpL = masterLpL
+        var lpR = masterLpR
+        for (i in 0 until count) {
+            lpL += (bufL[i] - lpL) * alpha
+            lpR += (bufR[i] - lpR) * alpha
+            bufL[i] = lpL
+            bufR[i] = lpR
+        }
+        masterLpL = lpL
+        masterLpR = lpR
+    }
+
+    private fun writePcmBlock(
+        outBuffer: ShortArray,
+        offset: Int,
+        count: Int,
+        targetMasterGain: Float,
+        gainSmoothCoeff: Float,
+        smoothMasterInitial: Boolean
+    ): Boolean {
+        var smoothMaster = smoothMasterInitial
+        var mGain = smoothedMasterGain
+        var outIdx = offset * 2
+        val srcL = mixBufL
+        val srcR = mixBufR
+        if (!smoothMaster) {
+            for (i in 0 until count) {
+                val pcmL = (DspMath.fastSoftClip(srcL[i] * mGain) * 32767f).toInt().coerceIn(-32767, 32767).toShort()
+                val pcmR = (DspMath.fastSoftClip(srcR[i] * mGain) * 32767f).toInt().coerceIn(-32767, 32767).toShort()
+                outBuffer[outIdx++] = pcmL
+                outBuffer[outIdx++] = pcmR
+            }
+        } else {
+            for (i in 0 until count) {
+                val delta = targetMasterGain - mGain
+                if (abs(delta) < 0.00005f) {
+                    mGain = targetMasterGain
+                    smoothMaster = false
+                } else {
+                    mGain += delta * gainSmoothCoeff
+                }
+                val pcmL = (DspMath.fastSoftClip(srcL[i] * mGain) * 32767f).toInt().coerceIn(-32767, 32767).toShort()
+                val pcmR = (DspMath.fastSoftClip(srcR[i] * mGain) * 32767f).toInt().coerceIn(-32767, 32767).toShort()
+                outBuffer[outIdx++] = pcmL
+                outBuffer[outIdx++] = pcmR
+            }
+        }
+        smoothedMasterGain = mGain
+        return smoothMaster
     }
 
     private fun nextPinkL(s: LayerDspState, white: Float): Float {

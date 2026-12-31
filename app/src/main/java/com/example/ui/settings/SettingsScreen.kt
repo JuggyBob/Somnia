@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
@@ -45,6 +46,7 @@ fun SettingsScreen(
     onOpenAudio: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenOnboarding: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appearanceSummary = stringResource(
@@ -93,7 +95,7 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp)
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp + navBottomInset),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp + navBottomInset),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .widthIn(max = 600.dp)
@@ -137,6 +139,16 @@ fun SettingsScreen(
                         leadingIcon = Icons.Outlined.FavoriteBorder,
                         onClick = onOpenSupport,
                         testTag = "settings_category_support"
+                    )
+                }
+
+                item(key = "welcome_guide") {
+                    SettingsActionRow(
+                        title = stringResource(R.string.settings_welcome_guide),
+                        subtitle = stringResource(R.string.settings_welcome_guide_summary),
+                        leadingIcon = Icons.Outlined.AutoAwesome,
+                        onClick = onOpenOnboarding,
+                        testTag = "settings_category_welcome_guide"
                     )
                 }
 

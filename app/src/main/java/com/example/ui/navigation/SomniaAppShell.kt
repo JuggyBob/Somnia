@@ -20,6 +20,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
@@ -46,8 +47,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -63,6 +62,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -98,6 +98,7 @@ import com.example.ui.mix.MixToneSheet
 import com.example.ui.mix.MixViewModel
 import com.example.ui.mix.NightClockScreen
 import com.example.ui.mix.SleepTimerSheet
+import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.presets.PresetsScreen
 import com.example.ui.presets.PresetsViewModel
 import com.example.ui.settings.AboutSettingsScreen
@@ -245,6 +246,7 @@ fun SomniaAppShell(
     val binauralPresets by binauralPresetsViewModel.presets.collectAsStateWithLifecycle()
     val lastSavedBinauralPresetId by binauralPresetsViewModel.lastSavedPresetId.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val hasCompletedOnboarding by settingsViewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
     val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
     val allAvailablePresets = remember(app.presetRepository.builtInPresets, allUserPresets, settings.pinnedBuiltInPresetIds) {
@@ -257,6 +259,7 @@ fun SomniaAppShell(
         builtIns + users
     }
 
+    var showOnboardingReplay by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showBreathingSheet by remember { mutableStateOf(false) }
     var showInsightsSheet by remember { mutableStateOf(false) }
@@ -365,6 +368,8 @@ fun SomniaAppShell(
                     hostState = snackbarHostState,
                     modifier = if (!useRail && showMainNav) {
                         Modifier
+                            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                            .padding(bottom = 100.dp)
                     } else {
                         Modifier.windowInsetsPadding(
                             WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.End)
@@ -373,50 +378,15 @@ fun SomniaAppShell(
                 )
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                AnimatedVisibility(
-                    visible = !useRail && showMainNav,
-                    enter = if (expressive) {
-                        expandVertically(tween(200)) + fadeIn(tween(180))
-                    } else {
-                        fadeIn(tween(60))
-                    },
-                    exit = if (expressive) {
-                        shrinkVertically(tween(160)) + fadeOut(tween(140))
-                    } else {
-                        fadeOut(tween(50))
-                    }
-                ) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        TopLevelDestinations.forEach { dest ->
-                            val selected = currentDestination?.hasRoute(dest.route::class) == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(dest) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
-                        }
-                    }
-                }
-            }
+            containerColor = MaterialTheme.colorScheme.background
         ) { innerPadding ->
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
             ) {
+                Row(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(
                     visible = useRail && showMainNav,
                     enter = if (expressive) {
@@ -720,6 +690,9 @@ fun SomniaAppShell(
                                 },
                                 onOpenAbout = {
                                     navController.navigate(SomniaRoute.SettingsAbout)
+                                },
+                                onOpenOnboarding = {
+                                    showOnboardingReplay = true
                                 }
                             )
                         }
@@ -801,6 +774,41 @@ fun SomniaAppShell(
                             )
                         }
                     }
+                }
+                }
+
+                AnimatedVisibility(
+                    visible = !useRail && showMainNav,
+                    enter = if (expressive) {
+                        expandVertically(tween(220)) + fadeIn(tween(180))
+                    } else {
+                        fadeIn(tween(60))
+                    },
+                    exit = if (expressive) {
+                        shrinkVertically(tween(170)) + fadeOut(tween(140))
+                    } else {
+                        fadeOut(tween(50))
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    val selectedIndex = TopLevelDestinations.indexOfFirst { dest ->
+                        currentDestination?.hasRoute(dest.route::class) == true
+                    }.coerceAtLeast(0)
+                    val navItems = TopLevelDestinations.map { dest ->
+                        FloatingNavItem(
+                            label = stringResource(dest.labelRes),
+                            selectedIcon = dest.selectedIcon,
+                            unselectedIcon = dest.unselectedIcon,
+                            testTag = dest.testTag
+                        )
+                    }
+                    FloatingBottomNavBar(
+                        items = navItems,
+                        selectedIndex = selectedIndex,
+                        onSelectIndex = { idx ->
+                            TopLevelDestinations.getOrNull(idx)?.let(::navigateTopLevel)
+                        }
+                    )
                 }
             }
         }
@@ -989,6 +997,23 @@ fun SomniaAppShell(
                 }
             },
             onDismiss = settingsViewModel::dismissAvailableRelease
+        )
+    }
+
+    AnimatedVisibility(
+        visible = hasCompletedOnboarding == false || showOnboardingReplay,
+        enter = fadeIn(tween(if (expressive) 260 else 100)),
+        exit = if (expressive) {
+            fadeOut(tween(240)) + scaleOut(targetScale = 1.04f, animationSpec = tween(240))
+        } else {
+            fadeOut(tween(100))
+        }
+    ) {
+        OnboardingScreen(
+            onFinish = {
+                showOnboardingReplay = false
+                settingsViewModel.completeOnboarding()
+            }
         )
     }
 }

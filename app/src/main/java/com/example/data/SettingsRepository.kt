@@ -72,6 +72,11 @@ class SettingsRepository(private val context: Context) {
         val SUNRISE_PRESET_ID = stringPreferencesKey("sunrise_preset_id")
         val NIGHT_CLOCK_TINT = stringPreferencesKey("night_clock_tint")
         val FAVORITE_SOUND_TYPES = stringSetPreferencesKey("favorite_sound_types")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+    }
+
+    val hasCompletedOnboardingFlow: Flow<Boolean> = context.somniaDataStore.data.map { prefs ->
+        prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false
     }
 
     val settingsFlow: Flow<AppSettings> = context.somniaDataStore.data.map { prefs ->
@@ -276,6 +281,10 @@ class SettingsRepository(private val context: Context) {
             }
             prefs[Keys.FAVORITE_SOUND_TYPES] = current
         }
+    }
+
+    suspend fun setHasCompletedOnboarding(completed: Boolean) {
+        context.somniaDataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = completed }
     }
 
     suspend fun saveMixSnapshot(snapshot: PersistedMixSnapshot) {

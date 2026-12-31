@@ -73,6 +73,7 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/widget_presets_row_1"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="8dp"
@@ -94,7 +95,7 @@
             android:paddingEnd="6dp"
             android:text="@string/preset_midnight_rain_name"
             android:textColor="#FFE6EAF7"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -112,7 +113,7 @@
             android:paddingEnd="6dp"
             android:text="@string/preset_ocean_dusk_name"
             android:textColor="#FFE6EAF7"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -129,14 +130,14 @@
             android:paddingEnd="6dp"
             android:text="@string/preset_warm_hearth_name"
             android:textColor="#FFE6EAF7"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/widget_presets_row_2"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="4dp"
         android:layout_weight="1"
         android:orientation="horizontal">
 
@@ -154,7 +155,7 @@
             android:paddingEnd="6dp"
             android:text="@string/preset_calm_drift_name"
             android:textColor="#FFE6EAF7"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -172,7 +173,7 @@
             android:paddingEnd="6dp"
             android:text="@string/preset_quiet_focus_name"
             android:textColor="#FFE6EAF7"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -189,7 +190,46 @@
             android:paddingEnd="6dp"
             android:text="@string/widget_surprise"
             android:textColor="#FFE6EAF7"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_pager_row"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:layout_marginTop="3dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageButton
+            android:id="@+id/widget_page_prev_btn"
+            android:layout_width="48dp"
+            android:layout_height="28dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="@string/widget_prev_page"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_widget_prev" />
+
+        <TextView
+            android:id="@+id/widget_page_indicator"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textColor="#FF9CA8C7"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/widget_page_next_btn"
+            android:layout_width="48dp"
+            android:layout_height="28dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="@string/widget_next_page"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_widget_next" />
     </LinearLayout>
 </LinearLayout>

@@ -3,6 +3,7 @@ package com.example.ui.presets
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,6 +82,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.PresetQrCodec
 import com.example.model.MixPreset
 import com.example.model.PresetTag
 import com.example.model.UiText
@@ -115,6 +119,24 @@ fun PresetsScreen(
     var presetToRename by remember { mutableStateOf<MixPreset?>(null) }
     var presetToTag by remember { mutableStateOf<MixPreset?>(null) }
     var presetToDelete by remember { mutableStateOf<MixPreset?>(null) }
+    var presetForQr by remember { mutableStateOf<MixPreset?>(null) }
+
+    val qrImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decodedText = withContext(Dispatchers.IO) {
+                PresetQrCodec.decodeQrFromUri(context, uri)
+            }
+            if (decodedText.isNullOrBlank()) {
+                onEmitMessage(UiText.Resource(R.string.preset_qr_not_found))
+            } else {
+                showImportDialog = false
+                onImportBackupJson(decodedText)
+            }
+        }
+    }
 
     val exportFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -293,7 +315,7 @@ fun PresetsScreen(
                 }
 
                 LazyColumn(
-                    contentPadding = PaddingValues(top = 2.dp, bottom = 28.dp + navBottomInset),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp + navBottomInset),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -314,6 +336,7 @@ fun PresetsScreen(
                                 isActive = preset.id == uiState.activePresetId,
                                 onLoad = { onLoadPreset(preset) },
                                 onTogglePin = { onTogglePinned(preset) },
+                                onShareQr = { presetForQr = preset },
                                 onShare = { shareJson(preset) },
                                 onEditTag = null,
                                 onRename = null,
@@ -360,6 +383,7 @@ fun PresetsScreen(
                                 isActive = preset.id == uiState.activePresetId,
                                 onLoad = { onLoadPreset(preset) },
                                 onTogglePin = { onTogglePinned(preset) },
+                                onShareQr = { presetForQr = preset },
                                 onShare = { shareJson(preset) },
                                 onEditTag = { presetToTag = preset },
                                 onRename = { presetToRename = preset },
@@ -491,6 +515,24 @@ fun PresetsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedButton(
+                        onClick = {
+                            qrImagePickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("import_presets_scan_qr_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.preset_qr_scan_photo))
+                    }
+                    OutlinedButton(
                         onClick = { importFileLauncher.launch(arrayOf("application/json", "text/*")) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -533,6 +575,14 @@ fun PresetsScreen(
             }
         )
     }
+
+    presetForQr?.let { target ->
+        PresetQrDialog(
+            preset = target,
+            onDismiss = { presetForQr = null },
+            onEmitMessage = onEmitMessage
+        )
+    }
 }
 
 @Composable
@@ -551,6 +601,7 @@ private fun PresetCard(
     isActive: Boolean,
     onLoad: () -> Unit,
     onTogglePin: () -> Unit,
+    onShareQr: () -> Unit,
     onShare: () -> Unit,
     onEditTag: (() -> Unit)?,
     onRename: (() -> Unit)?,
@@ -690,6 +741,16 @@ private fun PresetCard(
                         onClick = {
                             menuExpanded = false
                             onTogglePin()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.preset_qr_menu_item)) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onShareQr()
                         }
                     )
                     DropdownMenuItem(

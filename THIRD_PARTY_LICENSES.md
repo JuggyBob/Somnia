@@ -31,4 +31,4 @@ The SIL Open Font License 1.1 permits free use, study, modification, and redistr
 ## Bundled Drawables & Apache License 2.0 Libraries
 
 - Language flag icons (`app/src/main/res/drawable/ic_flag_*.xml`), notification icons (`app/src/main/res/drawable/ic_stat_somnia.xml`), widget drawables (`ic_widget_*.xml`, `widget_*.xml`), and adaptive launcher assets are authored inside this repository.
-- Somnia builds against open-source libraries licensed primarily under Apache License 2.0 (including AndroidX Jetpack libraries, Material Components / Compose, Material Icons, Kotlin Coroutines, Kotlin Serialization, Room, DataStore, and JUnit 4 under EPL 1.0). See `gradle/libs.versions.toml` and `app/build.gradle.kts` for the exact dependencies used.
+- Somnia builds against open-source libraries licensed primarily under Apache License 2.0 (including AndroidX Jetpack libraries, Material Components / Compose, Material Icons, Kotlin Coroutines, Kotlin Serialization, Room, DataStore, ZXing Core `com.google.zxing:core` for offline QR preset encoding/decoding, and JUnit 4 under EPL 1.0). See `gradle/libs.versions.toml` and `app/build.gradle.kts` for the exact dependencies used.

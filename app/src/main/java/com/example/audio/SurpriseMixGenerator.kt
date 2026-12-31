@@ -39,7 +39,22 @@ object SurpriseMixGenerator {
         SoundType.AIRPLANE_CABIN,
         SoundType.SPACESHIP_HUM,
         SoundType.SAILING_BOAT,
-        SoundType.COFFEE_SHOP
+        SoundType.COFFEE_SHOP,
+        SoundType.RAIN_ON_LEAVES,
+        SoundType.RAIN_ON_WINDOW,
+        SoundType.MISTY_WATERFALL,
+        SoundType.GLACIER_STREAM,
+        SoundType.GENTLE_SURF,
+        SoundType.NIGHT_FOREST,
+        SoundType.DESERT_WIND,
+        SoundType.CEDAR_GROVE,
+        SoundType.SNOWFALL_NIGHT,
+        SoundType.BOX_FAN,
+        SoundType.AIR_PURIFIER,
+        SoundType.SOFT_HUMIDIFIER,
+        SoundType.SLEEPER_TRAIN,
+        SoundType.DISTANT_HARBOR,
+        SoundType.LIBRARY_QUIET
     )
 
     private val complementaryTextures = listOf(
@@ -47,7 +62,13 @@ object SurpriseMixGenerator {
         SoundType.BROWN_NOISE,
         SoundType.GREEN_NOISE,
         SoundType.GRAY_NOISE,
+        SoundType.PULSED_PINK_NOISE,
+        SoundType.DEEP_BROWN_RUMBLE,
+        SoundType.SOFT_VELVET_NOISE,
+        SoundType.WARM_AMBER_NOISE,
+        SoundType.SLEEP_FAN_NOISE,
         SoundType.NIGHT_AMBIENCE,
+        SoundType.EVENING_MEADOW,
         SoundType.RUSTLING_LEAVES,
         SoundType.POND_FROGS,
         SoundType.SUMMER_CICADAS,
@@ -69,23 +90,39 @@ object SurpriseMixGenerator {
         SoundType.SOFT_FLUTE_DRONE,
         SoundType.TEMPLE_BELLS,
         SoundType.HEARTBEAT,
+        SoundType.WOMB_AMBIENCE,
+        SoundType.DELTA_ISOCHRONIC,
+        SoundType.THETA_ISOCHRONIC,
+        SoundType.SCHUMANN_RESONANCE,
+        SoundType.BREATH_WAVE_PACER,
+        SoundType.CELLO_DRONE,
+        SoundType.TANPURA_DRONE,
+        SoundType.LOW_OM_HUM,
+        SoundType.SOLFEGGIO_DRIFT,
         SoundType.BINAURAL_BEATS
     )
 
     private fun collisionGroup(type: SoundType): String = when (type) {
         SoundType.RAIN, SoundType.LIGHT_RAIN, SoundType.RAIN_ON_ROOF,
         SoundType.RAIN_ON_TENT, SoundType.HEAVY_DOWNPOUR, SoundType.CAR_IN_RAIN,
-        SoundType.THUNDERSTORM -> "rain"
-        SoundType.WIND, SoundType.BLIZZARD_WIND, SoundType.MOUNTAIN_BREEZE -> "wind"
+        SoundType.THUNDERSTORM, SoundType.RAIN_ON_LEAVES, SoundType.RAIN_ON_WINDOW -> "rain"
+        SoundType.WIND, SoundType.BLIZZARD_WIND, SoundType.MOUNTAIN_BREEZE,
+        SoundType.DESERT_WIND, SoundType.CEDAR_GROVE, SoundType.SNOWFALL_NIGHT -> "wind"
         SoundType.FLOWING_STREAM, SoundType.WATERFALL, SoundType.OCEAN_WAVES,
-        SoundType.UNDERWATER, SoundType.SAILING_BOAT -> "water"
+        SoundType.UNDERWATER, SoundType.SAILING_BOAT, SoundType.MISTY_WATERFALL,
+        SoundType.GLACIER_STREAM, SoundType.GENTLE_SURF, SoundType.DISTANT_HARBOR -> "water"
         SoundType.WHITE_NOISE, SoundType.PINK_NOISE, SoundType.BROWN_NOISE,
         SoundType.BLUE_NOISE, SoundType.VIOLET_NOISE, SoundType.GRAY_NOISE,
-        SoundType.GREEN_NOISE -> "noise"
+        SoundType.GREEN_NOISE, SoundType.PULSED_PINK_NOISE, SoundType.DEEP_BROWN_RUMBLE,
+        SoundType.SOFT_VELVET_NOISE, SoundType.WARM_AMBER_NOISE, SoundType.SLEEP_FAN_NOISE -> "noise"
         SoundType.FAN_HUM, SoundType.WASHING_MACHINE, SoundType.TRAIN_CABIN,
         SoundType.SUBWAY_HUM, SoundType.AIRPLANE_CABIN, SoundType.SPACESHIP_HUM,
-        SoundType.STEAM_RADIATOR -> "cabin"
+        SoundType.STEAM_RADIATOR, SoundType.BOX_FAN, SoundType.AIR_PURIFIER,
+        SoundType.SOFT_HUMIDIFIER, SoundType.SLEEPER_TRAIN -> "cabin"
         SoundType.FIRE, SoundType.PELLET_STOVE, SoundType.CAMPFIRE_NIGHT -> "hearth"
+        SoundType.HEARTBEAT, SoundType.WOMB_AMBIENCE -> "pulse"
+        SoundType.DELTA_ISOCHRONIC, SoundType.THETA_ISOCHRONIC, SoundType.BINAURAL_BEATS -> "entrain"
+        SoundType.NIGHT_AMBIENCE, SoundType.EVENING_MEADOW -> "meadow"
         else -> type.name
     }
 

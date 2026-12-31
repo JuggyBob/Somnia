@@ -78,6 +78,41 @@ enum class SoundType(
         titleRes = R.string.sound_green_noise_name,
         descriptionRes = R.string.sound_green_noise_desc
     ),
+    PULSED_PINK_NOISE(
+        category = SoundCategory.NOISE,
+        defaultName = "Pulsed Pink Noise",
+        shortDescription = "Slow-wave modulated pink noise inspired by deep-sleep acoustic studies",
+        titleRes = R.string.sound_pulsed_pink_noise_name,
+        descriptionRes = R.string.sound_pulsed_pink_noise_desc
+    ),
+    DEEP_BROWN_RUMBLE(
+        category = SoundCategory.NOISE,
+        defaultName = "Deep Brown Rumble",
+        shortDescription = "Ultra-deep sub-bass blanket that softens heavy traffic and low thuds",
+        titleRes = R.string.sound_deep_brown_rumble_name,
+        descriptionRes = R.string.sound_deep_brown_rumble_desc
+    ),
+    SOFT_VELVET_NOISE(
+        category = SoundCategory.NOISE,
+        defaultName = "Velvet Noise",
+        shortDescription = "Silky low-fatigue ambient noise texture gentle on sensitive ears",
+        titleRes = R.string.sound_soft_velvet_noise_name,
+        descriptionRes = R.string.sound_soft_velvet_noise_desc
+    ),
+    WARM_AMBER_NOISE(
+        category = SoundCategory.NOISE,
+        defaultName = "Amber Noise",
+        shortDescription = "Cozy mid-warm blend nestled softly between pink and brown noise",
+        titleRes = R.string.sound_warm_amber_noise_name,
+        descriptionRes = R.string.sound_warm_amber_noise_desc
+    ),
+    SLEEP_FAN_NOISE(
+        category = SoundCategory.NOISE,
+        defaultName = "Filtered Sleep Noise",
+        shortDescription = "Rounded broadband masking curve with zero harsh treble hiss",
+        titleRes = R.string.sound_sleep_fan_noise_name,
+        descriptionRes = R.string.sound_sleep_fan_noise_desc
+    ),
 
     // Nature & Weather Sounds (preserve existing enum names)
     RAIN(
@@ -227,6 +262,76 @@ enum class SoundType(
         titleRes = R.string.sound_thunderstorm_name,
         descriptionRes = R.string.sound_thunderstorm_desc
     ),
+    RAIN_ON_LEAVES(
+        category = SoundCategory.NATURE,
+        defaultName = "Rain on Leaves",
+        shortDescription = "Soft forest drizzle pattering gently across damp woodland foliage",
+        titleRes = R.string.sound_rain_on_leaves_name,
+        descriptionRes = R.string.sound_rain_on_leaves_desc
+    ),
+    RAIN_ON_WINDOW(
+        category = SoundCategory.NATURE,
+        defaultName = "Rain on Window",
+        shortDescription = "Cozy indoor rain tapping softly against bedroom window glass",
+        titleRes = R.string.sound_rain_on_window_name,
+        descriptionRes = R.string.sound_rain_on_window_desc
+    ),
+    MISTY_WATERFALL(
+        category = SoundCategory.NATURE,
+        defaultName = "Misty Waterfall",
+        shortDescription = "Distant valley cascade veiled in cool, soft mist without harsh hiss",
+        titleRes = R.string.sound_misty_waterfall_name,
+        descriptionRes = R.string.sound_misty_waterfall_desc
+    ),
+    GLACIER_STREAM(
+        category = SoundCategory.NATURE,
+        defaultName = "Glacier Stream",
+        shortDescription = "Cool alpine meltwater gliding smoothly over rounded river stones",
+        titleRes = R.string.sound_glacier_stream_name,
+        descriptionRes = R.string.sound_glacier_stream_desc
+    ),
+    GENTLE_SURF(
+        category = SoundCategory.NATURE,
+        defaultName = "Gentle Surf",
+        shortDescription = "Ultra-slow low-tide waves paced near calm resting breath cycles",
+        titleRes = R.string.sound_gentle_surf_name,
+        descriptionRes = R.string.sound_gentle_surf_desc
+    ),
+    NIGHT_FOREST(
+        category = SoundCategory.NATURE,
+        defaultName = "Night Forest",
+        shortDescription = "Hushed nocturnal pine air with rare distant owl calls",
+        titleRes = R.string.sound_night_forest_name,
+        descriptionRes = R.string.sound_night_forest_desc
+    ),
+    DESERT_WIND(
+        category = SoundCategory.NATURE,
+        defaultName = "Desert Wind",
+        shortDescription = "Smooth warm dusk breeze sweeping quietly across open dunes",
+        titleRes = R.string.sound_desert_wind_name,
+        descriptionRes = R.string.sound_desert_wind_desc
+    ),
+    CEDAR_GROVE(
+        category = SoundCategory.NATURE,
+        defaultName = "Cedar Grove",
+        shortDescription = "Resonant evening air moving gently through tall evergreen pines",
+        titleRes = R.string.sound_cedar_grove_name,
+        descriptionRes = R.string.sound_cedar_grove_desc
+    ),
+    EVENING_MEADOW(
+        category = SoundCategory.NATURE,
+        defaultName = "Evening Meadow",
+        shortDescription = "Warm grass breeze blended with sparse soft field crickets",
+        titleRes = R.string.sound_evening_meadow_name,
+        descriptionRes = R.string.sound_evening_meadow_desc
+    ),
+    SNOWFALL_NIGHT(
+        category = SoundCategory.NATURE,
+        defaultName = "Snowfall Night",
+        shortDescription = "Deep winter hush with softly muffled drifting night air",
+        titleRes = R.string.sound_snowfall_night_name,
+        descriptionRes = R.string.sound_snowfall_night_desc
+    ),
 
     // Cozy, Home & Travel Sounds (preserve existing enum names)
     FIRE(
@@ -341,6 +446,55 @@ enum class SoundType(
         titleRes = R.string.sound_subway_hum_name,
         descriptionRes = R.string.sound_subway_hum_desc
     ),
+    WOMB_AMBIENCE(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Womb Sanctuary",
+        shortDescription = "Warm muffled intrauterine whoosh paired with a soft resting pulse",
+        titleRes = R.string.sound_womb_ambience_name,
+        descriptionRes = R.string.sound_womb_ambience_desc
+    ),
+    BOX_FAN(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Box Fan",
+        shortDescription = "Classic smooth bedroom fan rush with warm cabinet resonance",
+        titleRes = R.string.sound_box_fan_name,
+        descriptionRes = R.string.sound_box_fan_desc
+    ),
+    AIR_PURIFIER(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Air Purifier",
+        shortDescription = "Clean, steady HEPA whisper tailored for quiet overnight masking",
+        titleRes = R.string.sound_air_purifier_name,
+        descriptionRes = R.string.sound_air_purifier_desc
+    ),
+    SOFT_HUMIDIFIER(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Soft Humidifier",
+        shortDescription = "Fine cool-mist vapor shimmer over a gentle low motor hum",
+        titleRes = R.string.sound_soft_humidifier_name,
+        descriptionRes = R.string.sound_soft_humidifier_desc
+    ),
+    LIBRARY_QUIET(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Quiet Library",
+        shortDescription = "Warm still room tone with rare, distant soft page turns",
+        titleRes = R.string.sound_library_quiet_name,
+        descriptionRes = R.string.sound_library_quiet_desc
+    ),
+    SLEEPER_TRAIN(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Sleeper Train",
+        shortDescription = "Deep cushioned night-car hum with unhurried muffled track sway",
+        titleRes = R.string.sound_sleeper_train_name,
+        descriptionRes = R.string.sound_sleeper_train_desc
+    ),
+    DISTANT_HARBOR(
+        category = SoundCategory.COZY_AND_TRAVEL,
+        defaultName = "Distant Harbor",
+        shortDescription = "Calm bay water lapping timber with rare far-off mellow foghorn",
+        titleRes = R.string.sound_distant_harbor_name,
+        descriptionRes = R.string.sound_distant_harbor_desc
+    ),
 
     // Meditative & Harmonic Soundscapes
     SINGING_BOWL(
@@ -384,6 +538,62 @@ enum class SoundType(
         shortDescription = "Deep sparse bronze bell strikes with long shimmering decay",
         titleRes = R.string.sound_temple_bells_name,
         descriptionRes = R.string.sound_temple_bells_desc
+    ),
+    DELTA_ISOCHRONIC(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Delta Isochronic",
+        shortDescription = "Soft cosine-pulsed 1–4 Hz delta tone effective even on speakers",
+        titleRes = R.string.sound_delta_isochronic_name,
+        descriptionRes = R.string.sound_delta_isochronic_desc
+    ),
+    THETA_ISOCHRONIC(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Theta Isochronic",
+        shortDescription = "Gentle 4–8 Hz rhythmic pulses to calm pre-sleep racing thoughts",
+        titleRes = R.string.sound_theta_isochronic_name,
+        descriptionRes = R.string.sound_theta_isochronic_desc
+    ),
+    SCHUMANN_RESONANCE(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Earth Resonance",
+        shortDescription = "Grounded warm drone softly pulsing around 7.83 Hz",
+        titleRes = R.string.sound_schumann_resonance_name,
+        descriptionRes = R.string.sound_schumann_resonance_desc
+    ),
+    BREATH_WAVE_PACER(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Breath Wave Pacer",
+        shortDescription = "Warm harmonic swell guiding slow coherent breathing into sleep",
+        titleRes = R.string.sound_breath_wave_pacer_name,
+        descriptionRes = R.string.sound_breath_wave_pacer_desc
+    ),
+    CELLO_DRONE(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Warm Cello Drone",
+        shortDescription = "Deep velvety bowed fifths with slow organic breath movement",
+        titleRes = R.string.sound_cello_drone_name,
+        descriptionRes = R.string.sound_cello_drone_desc
+    ),
+    TANPURA_DRONE(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Tanpura Drone",
+        shortDescription = "Hypnotic shimmering fifth and octave overtones for deep stillness",
+        titleRes = R.string.sound_tanpura_drone_name,
+        descriptionRes = R.string.sound_tanpura_drone_desc
+    ),
+    LOW_OM_HUM(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Low Om Hum",
+        shortDescription = "Warm resonant vocal-formant hum tuned near 136.1 Hz",
+        titleRes = R.string.sound_low_om_hum_name,
+        descriptionRes = R.string.sound_low_om_hum_desc
+    ),
+    SOLFEGGIO_DRIFT(
+        category = SoundCategory.MEDITATIVE,
+        defaultName = "Harmonic 528 Drift",
+        shortDescription = "Pure soft rounded harmonic bloom drifting smoothly between 432 and 528 Hz",
+        titleRes = R.string.sound_solfeggio_drift_name,
+        descriptionRes = R.string.sound_solfeggio_drift_desc
     ),
 
     // Tones & Local Audio
@@ -582,6 +792,36 @@ fun defaultAmbientParameters(type: SoundType): AmbientParameters = when (type) {
     SoundType.GLASS_HARP -> AmbientParameters(primary = 0.48f, secondary = 0.60f)
     SoundType.SOFT_FLUTE_DRONE -> AmbientParameters(primary = 0.52f, secondary = 0.54f)
     SoundType.TEMPLE_BELLS -> AmbientParameters(primary = 0.42f, secondary = 0.68f)
+    SoundType.PULSED_PINK_NOISE -> AmbientParameters(primary = 0.45f, secondary = 0.55f)
+    SoundType.DEEP_BROWN_RUMBLE -> AmbientParameters(primary = 0.42f, secondary = 0.60f)
+    SoundType.SOFT_VELVET_NOISE -> AmbientParameters(primary = 0.48f, secondary = 0.50f)
+    SoundType.WARM_AMBER_NOISE -> AmbientParameters(primary = 0.52f, secondary = 0.45f)
+    SoundType.SLEEP_FAN_NOISE -> AmbientParameters(primary = 0.50f, secondary = 0.48f)
+    SoundType.RAIN_ON_LEAVES -> AmbientParameters(primary = 0.54f, secondary = 0.58f)
+    SoundType.RAIN_ON_WINDOW -> AmbientParameters(primary = 0.56f, secondary = 0.52f)
+    SoundType.MISTY_WATERFALL -> AmbientParameters(primary = 0.50f, secondary = 0.42f)
+    SoundType.GLACIER_STREAM -> AmbientParameters(primary = 0.54f, secondary = 0.55f)
+    SoundType.GENTLE_SURF -> AmbientParameters(primary = 0.40f, secondary = 0.45f)
+    SoundType.NIGHT_FOREST -> AmbientParameters(primary = 0.46f, secondary = 0.52f)
+    SoundType.DESERT_WIND -> AmbientParameters(primary = 0.44f, secondary = 0.55f)
+    SoundType.CEDAR_GROVE -> AmbientParameters(primary = 0.48f, secondary = 0.52f)
+    SoundType.EVENING_MEADOW -> AmbientParameters(primary = 0.46f, secondary = 0.50f)
+    SoundType.SNOWFALL_NIGHT -> AmbientParameters(primary = 0.42f, secondary = 0.58f)
+    SoundType.WOMB_AMBIENCE -> AmbientParameters(primary = 0.42f, secondary = 0.55f)
+    SoundType.BOX_FAN -> AmbientParameters(primary = 0.52f, secondary = 0.50f)
+    SoundType.AIR_PURIFIER -> AmbientParameters(primary = 0.46f, secondary = 0.48f)
+    SoundType.SOFT_HUMIDIFIER -> AmbientParameters(primary = 0.48f, secondary = 0.45f)
+    SoundType.LIBRARY_QUIET -> AmbientParameters(primary = 0.45f, secondary = 0.50f)
+    SoundType.SLEEPER_TRAIN -> AmbientParameters(primary = 0.48f, secondary = 0.62f)
+    SoundType.DISTANT_HARBOR -> AmbientParameters(primary = 0.50f, secondary = 0.45f)
+    SoundType.DELTA_ISOCHRONIC -> AmbientParameters(primary = 0.45f, secondary = 0.52f)
+    SoundType.THETA_ISOCHRONIC -> AmbientParameters(primary = 0.48f, secondary = 0.50f)
+    SoundType.SCHUMANN_RESONANCE -> AmbientParameters(primary = 0.50f, secondary = 0.48f)
+    SoundType.BREATH_WAVE_PACER -> AmbientParameters(primary = 0.45f, secondary = 0.55f)
+    SoundType.CELLO_DRONE -> AmbientParameters(primary = 0.52f, secondary = 0.50f)
+    SoundType.TANPURA_DRONE -> AmbientParameters(primary = 0.48f, secondary = 0.55f)
+    SoundType.LOW_OM_HUM -> AmbientParameters(primary = 0.46f, secondary = 0.52f)
+    SoundType.SOLFEGGIO_DRIFT -> AmbientParameters(primary = 0.50f, secondary = 0.55f)
     else -> AmbientParameters()
 }
 

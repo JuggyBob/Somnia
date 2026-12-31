@@ -156,13 +156,114 @@ class SomniaDspUnitTest {
         val tones = SoundType.entries.filter { it.category == SoundCategory.TONE }
         val locals = SoundType.entries.filter { it.category == SoundCategory.LOCAL }
 
-        assertEquals(7, noises.size)
-        assertEquals(21, natures.size)
-        assertEquals(16, cozyTravel.size)
-        assertEquals(6, meditative.size)
+        assertEquals(12, noises.size)
+        assertEquals(31, natures.size)
+        assertEquals(23, cozyTravel.size)
+        assertEquals(14, meditative.size)
         assertEquals(1, tones.size)
         assertEquals(1, locals.size)
-        assertEquals(52, SoundType.entries.size)
+        assertEquals(82, SoundType.entries.size)
+    }
+
+    @Test
+    fun `all 30 new sleep sounds render finite audible stereo across 24kHz and 44_1kHz`() {
+        val newTypes = listOf(
+            SoundType.PULSED_PINK_NOISE,
+            SoundType.DEEP_BROWN_RUMBLE,
+            SoundType.SOFT_VELVET_NOISE,
+            SoundType.WARM_AMBER_NOISE,
+            SoundType.SLEEP_FAN_NOISE,
+            SoundType.RAIN_ON_LEAVES,
+            SoundType.RAIN_ON_WINDOW,
+            SoundType.MISTY_WATERFALL,
+            SoundType.GLACIER_STREAM,
+            SoundType.GENTLE_SURF,
+            SoundType.NIGHT_FOREST,
+            SoundType.DESERT_WIND,
+            SoundType.CEDAR_GROVE,
+            SoundType.EVENING_MEADOW,
+            SoundType.SNOWFALL_NIGHT,
+            SoundType.WOMB_AMBIENCE,
+            SoundType.BOX_FAN,
+            SoundType.AIR_PURIFIER,
+            SoundType.SOFT_HUMIDIFIER,
+            SoundType.LIBRARY_QUIET,
+            SoundType.SLEEPER_TRAIN,
+            SoundType.DISTANT_HARBOR,
+            SoundType.DELTA_ISOCHRONIC,
+            SoundType.THETA_ISOCHRONIC,
+            SoundType.SCHUMANN_RESONANCE,
+            SoundType.BREATH_WAVE_PACER,
+            SoundType.CELLO_DRONE,
+            SoundType.TANPURA_DRONE,
+            SoundType.LOW_OM_HUM,
+            SoundType.SOLFEGGIO_DRIFT
+        )
+        assertEquals(30, newTypes.size)
+        for (sr in listOf(24000, 44100)) {
+            val frames = sr / 10 // 100ms
+            val buffer = ShortArray(frames * 2)
+            for (type in newTypes) {
+                val synth = AmbientSynthesizer(sampleRate = sr)
+                val layer = SoundLayer(
+                    id = "${type.name}_$sr",
+                    type = type,
+                    volume = 0.85f,
+                    ambient = AmbientParameters(primary = 0.7f, secondary = 0.65f)
+                )
+                var sumAbs = 0L
+                var maxAbs = 0
+                repeat(8) {
+                    synth.renderFrames(buffer, frames, listOf(layer), targetMasterGain = 1f, fadeCoeff = 0.05f)
+                    for (s in buffer) {
+                        val a = abs(s.toInt())
+                        if (a > maxAbs) maxAbs = a
+                        sumAbs += a
+                    }
+                }
+                assertTrue("Expected audible output for $type at $sr Hz", sumAbs > 0L)
+                assertTrue("Expected non-clipping bounded output for $type at $sr Hz", maxAbs in 50..32767)
+            }
+        }
+    }
+
+    @Test
+    fun `qr payload encodes compactly and safely rejects invalid or oversized payloads`() {
+        val preset = BuiltInPresets.all.first()
+        val qrPayload = PresetShareCodec.encodeQrPayload(listOf(preset))
+        assertTrue("Expected somnia://p1/ prefix", qrPayload != null && qrPayload.startsWith(PresetShareCodec.QR_PREFIX))
+        val legacyJson = PresetShareCodec.encodeBackup(listOf(preset))
+        assertTrue("Compact QR payload should be shorter than pretty JSON", qrPayload!!.length < legacyJson.length)
+
+        val decoded = PresetShareCodec.decodeBackup(qrPayload)
+        assertTrue("QR payload must decode cleanly", decoded.isSuccess)
+        assertEquals(preset.name, decoded.getOrThrow().mixPresets.first().name)
+        assertEquals(
+            preset.layers.filter { it.type != SoundType.LOCAL_AUDIO }.map { it.type.name },
+            decoded.getOrThrow().mixPresets.first().layers.map { it.type }
+        )
+
+        // Malformed / wrong prefix / invalid base64 / oversized payload rejected cleanly
+        assertTrue(PresetShareCodec.decodeQrPayload("https://example.com").isFailure)
+        assertTrue(PresetShareCodec.decodeQrPayload("${PresetShareCodec.QR_PREFIX}!!!invalid!!!").isFailure)
+        assertTrue(PresetShareCodec.decodeQrPayload("${PresetShareCodec.QR_PREFIX}${"A".repeat(10_000)}").isFailure)
+    }
+
+    @Test
+    fun `widget pagination slices and wraps cleanly across unlimited presets`() {
+        val items = (1..14).map { "Preset $it" }
+        val page0 = com.example.system.SomniaWidgetRenderer.computePageSlice(items, requestedPage = 0, pageSize = 6)
+        assertEquals(0, page0.pageIndex)
+        assertEquals(3, page0.totalPages)
+        assertEquals(listOf("Preset 1", "Preset 2", "Preset 3", "Preset 4", "Preset 5", "Preset 6"), page0.items)
+
+        val page2 = com.example.system.SomniaWidgetRenderer.computePageSlice(items, requestedPage = 99, pageSize = 6)
+        assertEquals(2, page2.pageIndex)
+        assertEquals(listOf("Preset 13", "Preset 14"), page2.items)
+
+        assertEquals(2, com.example.system.SomniaWidgetRenderer.stepPage(0, -1, items.size, 6))
+        assertEquals(0, com.example.system.SomniaWidgetRenderer.stepPage(2, 1, items.size, 6))
+        assertEquals(0, com.example.system.SomniaWidgetRenderer.stepPage(0, 1, 3, 6))
     }
 
     @Test
@@ -926,18 +1027,30 @@ class SomniaDspUnitTest {
                     binaural = BinauralSettings(leftHz = 180f, rightHz = 188f)
                 )
             )
-            // Warm up 1s then measure 1s RMS
-            synth24.renderFrames(buf24, frames24, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
-            synth44.renderFrames(buf44, frames44, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
+            // Warm up 1s then measure RMS (full tide cycle for ultra-slow ocean waves with random start phase)
             synth24.renderFrames(buf24, frames24, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
             synth44.renderFrames(buf44, frames44, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
 
+            val measureSeconds = when (type) {
+                SoundType.GENTLE_SURF,
+                SoundType.OCEAN_WAVES,
+                SoundType.SAILING_BOAT,
+                SoundType.MISTY_WATERFALL,
+                SoundType.DISTANT_HARBOR,
+                SoundType.SOLFEGGIO_DRIFT,
+                SoundType.LOW_OM_HUM -> 18
+                else -> 1
+            }
             var sumSq24 = 0.0
-            for (s in buf24) sumSq24 += s.toDouble() * s.toDouble()
             var sumSq44 = 0.0
-            for (s in buf44) sumSq44 += s.toDouble() * s.toDouble()
-            val rms24 = kotlin.math.sqrt(sumSq24 / buf24.size)
-            val rms44 = kotlin.math.sqrt(sumSq44 / buf44.size)
+            repeat(measureSeconds) {
+                synth24.renderFrames(buf24, frames24, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
+                synth44.renderFrames(buf44, frames44, layers, targetMasterGain = 1f, fadeCoeff = 0.08f)
+                for (s in buf24) sumSq24 += s.toDouble() * s.toDouble()
+                for (s in buf44) sumSq44 += s.toDouble() * s.toDouble()
+            }
+            val rms24 = kotlin.math.sqrt(sumSq24 / (buf24.size.toDouble() * measureSeconds))
+            val rms44 = kotlin.math.sqrt(sumSq44 / (buf44.size.toDouble() * measureSeconds))
 
             if (type !in setOf(
                     SoundType.SINGING_BOWL,
@@ -1270,8 +1383,8 @@ class SomniaDspUnitTest {
             var maxPeakOff = 0
             var totalRmsOn = 0.0
             var totalRmsOff = 0.0
-            // Render 12 seconds so at least 1-2 thunder rolls occur
-            repeat(120) {
+            // Render 18 seconds so natural heavy-tailed organic thunder rolls reliably occur
+            repeat(180) {
                 synthOn.renderFrames(bufOn, chunkFrames, layerOn, targetMasterGain = 1f, fadeCoeff = 0.1f)
                 synthOff.renderFrames(bufOff, chunkFrames, layerOff, targetMasterGain = 1f, fadeCoeff = 0.1f)
                 var sqOn = 0.0
@@ -1367,6 +1480,275 @@ class SomniaDspUnitTest {
             wideDiff > narrowDiff * 2.5
         )
     }
+
+    @Test
+    fun `thunder preview strikes spread across both left and right earbuds`() {
+        val sampleRate = 24000
+        val chunkFrames = 2400 // 100ms
+        val buf = ShortArray(chunkFrames * 2)
+        var leftDominantCount = 0
+        var rightDominantCount = 0
+        var maxRatio = 1.0
+
+        repeat(16) { attempt ->
+            val synth = AmbientSynthesizer(sampleRate = sampleRate)
+            val layer = listOf(
+                SoundLayer(
+                    id = "spatial_thunder_$attempt",
+                    type = SoundType.DISTANT_THUNDER,
+                    volume = 0.9f,
+                    ambient = AmbientParameters(primary = 0.0f, secondary = 0.0f)
+                )
+            )
+            synth.renderFrames(buf, chunkFrames, layer, targetMasterGain = 1f, fadeCoeff = 0.35f)
+            synth.triggerLayerPreview("spatial_thunder_$attempt")
+
+            var sumSqL = 0.0
+            var sumSqR = 0.0
+            // Measure first 1.2s before late echoes drift across the opposite ridge
+            repeat(12) {
+                synth.renderFrames(buf, chunkFrames, layer, targetMasterGain = 1f, fadeCoeff = 0.35f)
+                for (i in 0 until chunkFrames) {
+                    val l = buf[i * 2].toDouble()
+                    val r = buf[i * 2 + 1].toDouble()
+                    sumSqL += l * l
+                    sumSqR += r * r
+                }
+            }
+            val rmsL = kotlin.math.sqrt(sumSqL / (chunkFrames * 12))
+            val rmsR = kotlin.math.sqrt(sumSqR / (chunkFrames * 12))
+            val ratio = maxOf(rmsL, rmsR) / minOf(rmsL, rmsR).coerceAtLeast(1.0)
+            if (ratio > maxRatio) maxRatio = ratio
+            if (rmsL > rmsR * 1.18) leftDominantCount++
+            if (rmsR > rmsL * 1.18) rightDominantCount++
+        }
+
+        assertTrue(
+            "Expected thunder strikes to pan noticeably to the left earbud (left=$leftDominantCount, right=$rightDominantCount, maxRatio=$maxRatio)",
+            leftDominantCount >= 2
+        )
+        assertTrue(
+            "Expected thunder strikes to pan noticeably to the right earbud (left=$leftDominantCount, right=$rightDominantCount, maxRatio=$maxRatio)",
+            rightDominantCount >= 2
+        )
+        assertTrue(
+            "Expected clear L/R stereo contrast on off-center thunder strikes (maxRatio=$maxRatio)",
+            maxRatio > 1.5
+        )
+    }
+
+    @Test
+    fun `organic timing distribution produces wide non-metronomic spacing and equal-power pan conserves energy`() {
+        val rng = Random(12345)
+        val waits = DoubleArray(400) {
+            com.example.audio.DspMath.nextOrganicWaitSeconds(
+                meanSec = 18.0,
+                minSec = 4.0,
+                maxSec = 48.0,
+                nextUnit = { rng.nextFloat() }
+            )
+        }
+        val minW = waits.minOrNull() ?: 0.0
+        val maxW = waits.maxOrNull() ?: 0.0
+        val meanW = waits.average()
+        val stdDev = kotlin.math.sqrt(waits.sumOf { (it - meanW) * (it - meanW) } / waits.size)
+
+        assertTrue("Expected minimum waits near minSec ($minW)", minW < 7.0)
+        assertTrue("Expected long calm stretches well above mean ($maxW)", maxW > 36.0)
+        assertTrue("Expected high organic variance rather than metronomic spacing (stdDev=$stdDev)", stdDev > 7.5)
+
+        // Verify equal-power stereo energy conservation across pan positions
+        for (i in 0..10) {
+            val pan = i / 10f
+            val l = com.example.audio.DspMath.equalPowerPanL(pan, spread = 1f)
+            val r = com.example.audio.DspMath.equalPowerPanR(pan, spread = 1f)
+            val power = l * l + r * r
+            assertEquals("Equal-power pan energy at pan=$pan", 1.0f, power, 0.01f)
+        }
+
+        // Verify non-repeating picker never returns the previous index back-to-back
+        var last = -1
+        repeat(200) {
+            val next = com.example.audio.DspMath.pickNonRepeating(8, last) { bound -> rng.nextInt(bound) }
+            assertTrue("Expected $next != $last", next != last)
+            assertTrue("Expected index in 0..7", next in 0..7)
+            last = next
+        }
+    }
+
+    @Test
+    fun `glass harp transitions smoothly without harsh single-sample discontinuities`() {
+        val synth = AmbientSynthesizer(sampleRate = 24000)
+        val layer = listOf(
+            SoundLayer(
+                id = "glass_glide_test",
+                type = SoundType.GLASS_HARP,
+                volume = 0.85f,
+                ambient = AmbientParameters(primary = 0.8f, secondary = 0.6f)
+            )
+        )
+        val chunkFrames = 2400
+        val buf = ShortArray(chunkFrames * 2)
+        synth.renderFrames(buf, chunkFrames, layer, targetMasterGain = 1f, fadeCoeff = 0.25f)
+        var maxDelta = 0
+        repeat(10) { idx ->
+            if (idx % 3 == 0) synth.triggerLayerPreview("glass_glide_test")
+            synth.renderFrames(buf, chunkFrames, layer, targetMasterGain = 1f, fadeCoeff = 0.25f)
+            for (i in 1 until chunkFrames) {
+                val dL = abs(buf[i * 2].toInt() - buf[(i - 1) * 2].toInt())
+                val dR = abs(buf[i * 2 + 1].toInt() - buf[(i - 1) * 2 + 1].toInt())
+                if (dL > maxDelta) maxDelta = dL
+                if (dR > maxDelta) maxDelta = dR
+            }
+        }
+        assertTrue("Expected silky smooth glass harp waveform without click jumps (maxDelta=$maxDelta)", maxDelta < 4500)
+    }
+
+    @Test
+    fun `separate synthesizer instances initialize with varied event timing`() {
+        val sampleRate = 24000
+        val chunkFrames = 2400 // 100ms
+        val buf = ShortArray(chunkFrames * 2)
+        val peaksPerInstance = mutableListOf<Int>()
+
+        repeat(6) {
+            val synth = AmbientSynthesizer(sampleRate = sampleRate)
+            val layer = listOf(
+                SoundLayer(
+                    id = "same_built_in_id",
+                    type = SoundType.SINGING_BOWL,
+                    volume = 0.85f,
+                    ambient = AmbientParameters(primary = 0.5f, secondary = 0.5f)
+                )
+            )
+            // Capture the first 600ms waveform peak and first-audible frame index
+            var firstAudibleFrame = -1
+            var frameCursor = 0
+            repeat(6) {
+                synth.renderFrames(buf, chunkFrames, layer, targetMasterGain = 1f, fadeCoeff = 0.35f)
+                if (firstAudibleFrame < 0) {
+                    for (i in 0 until chunkFrames) {
+                        if (abs(buf[i * 2].toInt()) > 50 || abs(buf[i * 2 + 1].toInt()) > 50) {
+                            firstAudibleFrame = frameCursor + i
+                            break
+                        }
+                    }
+                }
+                frameCursor += chunkFrames
+            }
+            assertTrue("Expected singing bowl to strike promptly", firstAudibleFrame >= 0)
+            peaksPerInstance.add(firstAudibleFrame)
+        }
+
+        // Same layer.id must NOT always start on the exact same sample frame across launches
+        assertTrue(
+            "Expected varied start times for identical layer IDs ($peaksPerInstance)",
+            peaksPerInstance.toSet().size >= 3
+        )
+    }
+
+    @Test
+    fun `preset share codec preserves pan and breath sync in both JSON and QR payloads`() {
+        val mix = MixPreset(
+            id = "p_pan",
+            name = "Spatial Breath",
+            description = "Panned rain with breath sync",
+            isBuiltIn = false,
+            layers = listOf(
+                SoundLayer(
+                    id = "l_rain",
+                    type = SoundType.RAIN,
+                    volume = 0.72f,
+                    pan = -0.65f,
+                    breathSync = true
+                ),
+                SoundLayer(
+                    id = "l_bowl",
+                    type = SoundType.SINGING_BOWL,
+                    volume = 0.50f,
+                    pan = 0.45f,
+                    breathSync = false
+                )
+            )
+        )
+
+        val jsonDecoded = PresetShareCodec.decodeBackup(PresetShareCodec.encodeBackup(listOf(mix))).getOrThrow()
+        val jsonLayers = PresetShareCodec.toSoundLayers(jsonDecoded.mixPresets.first())
+        assertEquals(-0.65f, jsonLayers[0].pan, 0.001f)
+        assertTrue(jsonLayers[0].breathSync)
+        assertEquals(0.45f, jsonLayers[1].pan, 0.001f)
+        assertFalse(jsonLayers[1].breathSync)
+
+        val qrPayload = PresetShareCodec.encodeQrPayload(listOf(mix))!!
+        val qrDecoded = PresetShareCodec.decodeBackup(qrPayload).getOrThrow()
+        val qrLayers = PresetShareCodec.toSoundLayers(qrDecoded.mixPresets.first())
+        assertEquals(-0.65f, qrLayers[0].pan, 0.001f)
+        assertTrue(qrLayers[0].breathSync)
+        assertEquals(0.45f, qrLayers[1].pan, 0.001f)
+        assertFalse(qrLayers[1].breathSync)
+    }
+
+    @Test
+    fun `synthesizer fast-paths silence for local-only layers and handles preview on brand-new layers`() {
+        val synth = AmbientSynthesizer(sampleRate = 24000)
+        val localOnly = listOf(SoundLayer(id = "loc_1", type = SoundType.LOCAL_AUDIO, volume = 0.9f))
+        val buf = ShortArray(256 * 2) { 77 }
+        synth.renderFrames(buf, 256, localOnly, targetMasterGain = 1f, fadeCoeff = 0.1f)
+        assertTrue("Expected zeroed buffer when only LOCAL_AUDIO is present", buf.all { it == 0.toShort() })
+
+        // Triggering preview before first renderFrames must not throw or be dropped
+        val thunderLayer = listOf(
+            SoundLayer(
+                id = "new_thunder",
+                type = SoundType.DISTANT_THUNDER,
+                volume = 0.85f,
+                ambient = AmbientParameters(primary = 0.15f, secondary = 0.7f)
+            )
+        )
+        synth.triggerLayerPreview("new_thunder")
+        val thunderBuf = ShortArray(4800 * 2)
+        synth.renderFrames(thunderBuf, 4800, thunderLayer, targetMasterGain = 1f, fadeCoeff = 0.3f)
+        assertTrue("Expected audible output after preview trigger", thunderBuf.any { it != 0.toShort() })
+    }
+
+    @Test
+    fun `zero-boxing multi-layer ambient mix renders cleanly and warmth cache updates accurately`() {
+        val multiLayers = listOf(
+            SoundLayer(id = "r_tent", type = SoundType.RAIN_ON_TENT, volume = 0.7f, ambient = AmbientParameters(primary = 0.6f, secondary = 0.5f)),
+            SoundLayer(id = "t_storm", type = SoundType.THUNDERSTORM, volume = 0.6f, ambient = AmbientParameters(primary = 0.5f, secondary = 0.8f)),
+            SoundLayer(id = "f_morn", type = SoundType.FOREST_MORNING, volume = 0.5f, ambient = AmbientParameters(primary = 0.7f, secondary = 0.5f)),
+            SoundLayer(id = "c_fire", type = SoundType.CAMPFIRE_NIGHT, volume = 0.55f, ambient = AmbientParameters(primary = 0.6f, secondary = 0.4f)),
+            SoundLayer(id = "cafe", type = SoundType.COFFEE_SHOP, volume = 0.45f, ambient = AmbientParameters(primary = 0.5f, secondary = 0.6f)),
+            SoundLayer(id = "bells", type = SoundType.TEMPLE_BELLS, volume = 0.4f, ambient = AmbientParameters(primary = 0.6f, secondary = 0.5f))
+        )
+
+        for (rate in listOf(24000, 44100)) {
+            val synth = AmbientSynthesizer(sampleRate = rate)
+            multiLayers.forEach { synth.triggerLayerPreview(it.id) }
+            val buf = ShortArray(4096 * 2)
+            var peak = 0
+            repeat(8) { blockIdx ->
+                val warmth = when {
+                    blockIdx < 3 -> 0f
+                    blockIdx < 6 -> 0.85f
+                    else -> 0f
+                }
+                synth.renderFrames(
+                    outBuffer = buf,
+                    frameCount = 4096,
+                    layers = multiLayers,
+                    targetMasterGain = 1f,
+                    fadeCoeff = 0.15f,
+                    masterWarmth = warmth,
+                    organicDrift = blockIdx % 2 == 0
+                )
+                for (s in buf) {
+                    val a = abs(s.toInt())
+                    if (a > peak) peak = a
+                }
+            }
+            assertTrue("Expected audible multi-layer mix at $rate Hz (peak=$peak)", peak > 800)
+            assertTrue("Expected soft-clipped headroom at $rate Hz (peak=$peak)", peak <= 32767)
+        }
+    }
 }
-
-

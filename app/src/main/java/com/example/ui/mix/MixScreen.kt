@@ -74,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -295,7 +296,7 @@ fun MixScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                            .padding(bottom = 32.dp)
+                            .padding(bottom = 104.dp)
                     )
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -320,7 +321,9 @@ fun MixScreen(
                                     Surface(
                                         shape = RoundedCornerShape(100.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                                        modifier = Modifier.testTag("active_preset_label")
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .testTag("active_preset_label")
                                     ) {
                                         Text(
                                             text = if (uiState.isPresetModified) {
@@ -350,6 +353,7 @@ fun MixScreen(
                                         shape = RoundedCornerShape(100.dp),
                                         color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(100.dp))
                                             .clickable(onClick = onOpenToneSheet)
                                             .testTag("active_tone_badge")
@@ -384,7 +388,7 @@ fun MixScreen(
 
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 24.dp + navBottomInset),
+                            contentPadding = PaddingValues(bottom = 104.dp + navBottomInset),
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()

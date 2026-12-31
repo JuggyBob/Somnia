@@ -30,3 +30,7 @@ Thumbs.db
 debug.keystore
 google-services.json
 
+
+# AI Studio export artifacts (never commit)
+/.aistudio/
+/public/

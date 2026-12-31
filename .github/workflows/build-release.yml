@@ -1,0 +1,96 @@
+name: Build Somnia release
+
+# Signed release build: restores the upload keystore + password from
+# encrypted Actions secrets (never committed), builds release APK+AAB
+# and attaches them to the GitHub Release for the tag.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach assets to"
+        required: true
+        default: "v1.4.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android platform 36 + build-tools
+        run: |
+          : "${ANDROID_HOME:=/usr/local/lib/android/sdk}"
+          export ANDROID_HOME
+          SDKMANAGER="$(find "$ANDROID_HOME" -name sdkmanager -path '*/bin/*' | head -1)"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Restore signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.SOMNIA_KEYSTORE_B64 }}
+          PW_B64: ${{ secrets.SOMNIA_RELEASE_PASSWORD_B64 }}
+        run: |
+          set -euo pipefail
+          SECRETS_DIR="$RUNNER_TEMP/somnia-secrets"
+          mkdir -p "$SECRETS_DIR"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$SECRETS_DIR/my-upload-key.jks"
+          printf '%s' "$PW_B64" | base64 -d > "$SECRETS_DIR/release-password.txt"
+          echo "KEYSTORE_PATH=$SECRETS_DIR/my-upload-key.jks" >> "$GITHUB_ENV"
+          if grep -q '=' "$SECRETS_DIR/release-password.txt"; then
+            set -a
+            . "$SECRETS_DIR/release-password.txt"
+            set +a
+            { echo "STORE_PASSWORD=$STORE_PASSWORD"; echo "KEY_PASSWORD=$KEY_PASSWORD"; } >> "$GITHUB_ENV"
+          else
+            PW="$(tr -d '\r\n' < "$SECRETS_DIR/release-password.txt")"
+            { echo "STORE_PASSWORD=$PW"; echo "KEY_PASSWORD=$PW"; } >> "$GITHUB_ENV"
+            unset PW
+          fi
+
+      - name: Build signed release APK + AAB
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --console=plain
+
+      - name: Rename outputs
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Somnia-Android-release.apk
+          cp app/build/outputs/bundle/release/app-release.aab Somnia-Android-release.aab
+          ls -la Somnia-Android-release.*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Somnia ${{ inputs.tag || github.ref_name }}
+          body: |
+            Signed release (upload key from encrypted Actions secrets).
+            - Somnia-Android-release.apk
+            - Somnia-Android-release.aab
+          files: |
+            Somnia-Android-release.apk
+            Somnia-Android-release.aab
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: somnia-release
+          path: |
+            Somnia-Android-release.apk
+            Somnia-Android-release.aab

@@ -4,6 +4,44 @@ All notable changes to Somnia will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-31
+
+Release highlights expanding Somnia to 82 offline sounds (+30 scientifically grounded sleep soundscapes), rebuilding sparse event synthesis to be organic and non-repeating with spatial stereo motion, adding QR preset sharing, a finger-draggable suspended bottom navbar, animated onboarding, paginated home-screen widgets, fixing screen-off playback stuttering, and delivering a 29.4×–64.7× DSP engine battery optimization:
+
+### Added
+- **30 new sleep-focused procedural sounds (`SleepDspVoices`, `SoundType` — 82 total across 6 categories):**
+  - **Color Noises (+5, 12 total):** Pulsed Pink Noise, Deep Brown Rumble, Soft Velvet Noise, Warm Amber Noise, and Sleep Fan Noise.
+  - **Nature & Weather (+10, 31 total):** Rain on Leaves, Rain on Window, Misty Waterfall, Glacier Stream, Gentle Surf, Night Forest, Desert Wind, Cedar Grove, Evening Meadow, and Snowfall Night.
+  - **Cozy, Home & Travel (+7, 23 total):** Womb Ambience, Bedroom Box Fan, Air Purifier, Soft Humidifier, Quiet Library, Sleeper Train, and Distant Harbor.
+  - **Meditative & Harmonic (+8, 14 total):** Delta Isochronic, Theta Isochronic, Schumann Resonance, Breath Wave Pacer, Cello Drone, Tanpura Drone, Low Om Hum, and Solfeggio Drift.
+- **Offline QR Preset Sharing (`PresetQrCodec`, `PresetQrDialog`):** Encode any preset into a shareable QR code card PNG under app cache `qr_shares/` via ZXing (`com.google.zxing:core`) and `FileProvider`, and import presets via the zero-permission Android Photo Picker (`PickVisualMedia`, downsampled with `MAX_DECODE_DIMENSION = 1280`)—requiring zero camera or broad storage permissions.
+- **Suspended Floating Bottom Navigation Bar (`FloatingBottomNavBar`):** Pill-shaped floating bottom navbar with spring-animated active capsule highlight, tactile haptics, and RTL-aware finger drag-scrubbing (`resolveNavIndexForX`) that launches whichever destination you release on.
+- **Animated App Onboarding (`OnboardingScreen`, `SettingsRepository`):** Clean 3-page welcome flow with expressive icons, animations, Skip button, Previous/Next controls, and Get Started action persisted via the `has_completed_onboarding` DataStore key.
+- **Paginated Multi-Preset Widgets (`SomniaMixWidgetProvider`, `SomniaPresetsWidgetProvider`):** Added per-widget preset pagination (`ACTION_PAGE_PREV`, `ACTION_PAGE_NEXT`, `somnia_widget_prefs`, `WidgetPageSlice`, `computePageSlice`, `stepPage`) so large preset libraries browse cleanly across pages without overflowing or breaking widget layouts.
+- **DSP Optimization & Feature Tests (`SomniaDspOptimizationTest`, `SomniaEngineBenchmarkTest`, `SomniaNewFeaturesRobolectricTest`):** Expanded test coverage to **65** `@Test` methods across 6 files (including 51 DSP unit tests, 6 optimization verification tests, 5 Robolectric feature tests, and 1 multi-layer engine benchmark).
+
+### Changed
+- **Organic Non-Repeating Spatial Synthesis (`AmbientDspVoices`, `ClassicAmbientVoices`, `SleepDspVoices`):** Eliminated predictable looping across sparse/event soundscapes (such as Distant Thunder, Rolling Storm, chimes, bells, drips, frogs, stove clicks, and vinyl crackle) by randomizing inter-event timing, pitch, timbre, initial start offsets, and stereo panning—including dual-voice spatial thunder with interaural time difference (ITD) and head-shadow filtering so strikes drift naturally across earbuds.
+- **Localization:** Added 95 new strings (**740** total keys, up from 645) translated with parity across all 10 supported languages (`en`, `de`, `es`, `fr`, `hi`, `it`, `ja`, `pt-BR`, `ru`, `zh-Hans`).
+
+### Performance
+- **Overnight Battery & DSP Engine Overhaul (`AmbientSynthesizer`, `ClassicAmbientVoices`, `AmbientDspVoices`, `SleepDspVoices`, `SomniaAudioEngine`):**
+  - Split oversized render methods into 256-frame slot-major sub-blocks dispatching to compact per-voice methods (`AmbientSynthesizer.renderFrames`: 22,747 B → 899 B; `AmbientDspVoices.renderNewVoice`: 14,063 B → max 1,618 B; `SleepDspVoices.render`: 10,553 B → all < 850 B) for full ART/JIT native compilation.
+  - Added control-rate modulation (`32`/`64`-sample chunks), branchless `organicDrift` fast path, precomputed reciprocal brown-noise steps, cached event pan gains and phase increments, and hoisted `ThunderVoice` locals with safe recycle bailout.
+  - Raised `SomniaAudioEngine` `framesPerBlock` from `4096` (~170 ms) to `8192` (~341 ms) in a ~2.4 s ring buffer, cutting wakeups and JNI writes in half (~2.9/s).
+  - Measured benchmark (`ms` per 10 s of 24 kHz stereo audio):
+    - Total across all 81 single procedural sounds: `49,266.236` → **`1,677.333` ms** (**29.4× faster**; average `608.225` → **`20.708` ms**).
+    - `MIX_STORM_5L`: `3,865.469` → **`70.929` ms** (**54.5× faster**; drift + warmth overhead dropped from 9.1% to ~0%).
+    - `MIX_NATURE_5L`: `3,057.614` → **`48.667` ms** (**62.8× faster**).
+    - `MIX_WINDS_CAFE_5L`: `6,485.621` → **`100.167` ms** (**64.7× faster**).
+    - `MIX_PEAK_EVENTS_5L`: `5,157.261` → **`87.900` ms** (**58.7× faster**).
+    - `THUNDERSTORM`: `723.134` → **`33.239` ms** (**21.8× faster**).
+
+### Fixed
+- **Screen-off multi-layer audio stuttering (`SomniaAudioEngine`):** Acquired a dedicated non-reference-counted partial wake lock (`Somnia:SynthWakeLock`) inside `SomniaSynthThread`, expanded streaming block/ring buffer depth (`8192` frames / ~2.4 s), and added an OEM deep-buffer fallback when `track.bufferSizeInFrames < framesPerBlock * 3` so multi-layer mixes play smoothly after the screen turns off.
+- **Unnatural repeating event cadence & flat earbud placement:** Fixed identical inter-event gaps and static centered panning on Distant Thunder and other event sounds so every strike varies organically in timing, character, and left/right spatial placement.
+- **Multi-preset home-screen widget overflow:** Fixed widget layout breakage with large preset collections by introducing per-widget pagination controls.
+
 ## [1.3.0] - 2026-12-20
 
 Release highlights delivering a major procedural audio engine upgrade across all 34 existing soundscapes, a dedicated multi-stage Distant Thunder engine, 16 new ambient sounds (52 total), expressive per-control settings and animations, full 10-language localization, and two truly resizable home-screen widgets:
@@ -38,30 +76,24 @@ Release highlights delivering a major procedural audio engine upgrade across all
 
 ## [1.2.0] - 2026-12-15
 
+Release highlights adding sleep-stage scheduling, bedside night ergonomics, gentle morning wake-up, spatial & breathing sound modulation, offline session insights, and smooth preset crossfading:
+
 ### Added
-- Bedside Night Clock & AMOLED Dimmer: Fullscreen true-black (#000000) nightstand mode launched from the Mix top bar overflow menu, with auto-hiding controls, large clock, active sleep/stage countdown pill, quick play/pause, per-window brightness dimmer (restoring system brightness on exit), and persisted Amber, Red, and Sage tints.
-- Staged Sleep Schedules: Two-stage sleep progression (Stage 1 · Fall asleep → Stage 2 · Deep phase) supporting either an automatic Binaural shift (Delta 2.5 Hz, Theta 5.5 Hz, Alpha 10 Hz, or custom beat frequency) or Switch mix preset swap, followed by a timed fade-out (30, 60, or 120 min) or ∞ Hold until stopped.
-- Gentle Sunrise Wake-Up: Daily morning alarm via AlarmManager (with boot/time-change rescheduling), configurable in Settings → Playback with fade-in duration (30–300s), selectable wake-up soundscape, and an interactive Start fade-in notification.
-- Per-Layer Stereo Panning & Breath Sync: Per-layer left/right stereo panning (-1f..+1f) with smooth constant-power panning in procedural audio and stereo balancing in local audio (keeping Binaural Beats centered to preserve L/R separation), compact L/R card badges, and a per-layer Breath Sync toggle linked to the Breathing Guide orb.
-- Offline Sleep & Focus Insights: Local Room-backed session history (session_history, DB v3 → v4 migration) accessible from the Mix top bar, showing weekly sleep/focus totals, active streak, 7-day stacked bar chart, top soundscapes, recent sessions, and history clearing.
-- Smooth Preset Crossfades & Audio Ducking: Optional Smooth preset crossfade (1s, 2s, 3s, 5s) in Settings → Audio that smoothly dips and raises volume across preset transitions and Stage 2 switches without clicks.
-- 10-Language Localization: All new v1.2.0 strings and staged-schedule/accessibility labels translated across all 10 supported languages (en, de, es, fr, hi, it, ja, pt-BR, ru, zh-Hans).
+- **Bedside Night Clock & AMOLED Dimmer (`NightClockScreen`, `MixScreen`, `SettingsModels`):** Fullscreen true-black (`#000000`) nightstand mode launched from the Mix screen overflow menu with auto-hiding controls, large clock display, active sleep/stage countdown badge, quick play/pause, per-window brightness dimmer (`screenBrightness` save & restore), and persisted `Amber` / `Red` / `Sage` tint presets (`NightClockTint`).
+- **Staged Sleep Schedules (`SleepTimerController`, `SleepTimerSheet`, `SomniaAudioEngine`):** Two-stage sleep progression allowing users to configure a Stage 1 duration (`Stage 1 · Fall asleep`) followed by an automatic Stage 2 transition (`BINAURAL_SHIFT` to Delta `2.5 Hz`, Theta `5.5 Hz`, Alpha `10 Hz`, or custom beat frequency, OR `PRESET` mix switch) with either a timed Stage 2 fade-out (`30`, `60`, `120 min`) or continuous `Hold` playback until stopped.
+- **Gentle Sunrise Wake-Up Alarm (`SunriseScheduler`, `PlaybackSettingsScreen`, `SomniaAudioEngine`):** Daily morning alarm scheduling via `AlarmManager.setAndAllowWhileIdle()` and `BOOT_COMPLETED` / time-change rescheduling, featuring a **Sunrise Wake-Up** section in **Settings → Playback**, configurable fade-in duration (`30–300s`), selectable wake-up soundscape preset, and notification action for instant fade-in playback.
+- **Per-Layer Stereo Panning & Breathing Sync (`AmbientSynthesizer`, `LocalAudioController`, `LayerDetailSheet`, `BreathingGuideSheet`, `SoundLayerCard`):**
+  - Per-layer left/right stereo balance (`pan` `-1f..+1f`) using smoothed constant-power panning in procedural synthesis and stereo volume balancing in local audio playback (with binaural beats locked to centered L/R separation), plus compact `L`/`R` pan badges on sound layer cards.
+  - Per-layer **Breath Sync** toggle modulating volume gently (`0.38f..1.0f`) in real time with the animated Guided Breathing orb envelope, cleanly resetting on sheet dismissal.
+- **Offline Sleep & Focus Insights (`SessionHistoryEntity`, `SessionHistoryDao`, `SessionHistoryRepository`, `InsightsCalculator`, `InsightsSheet`):** Room-persisted offline session tracking triggered from the top bar **Insights** button on the Mix screen, displaying empty states, weekly sleep/focus KPI totals, active streak counter, stacked 7-day `Canvas` bar chart, top soundscapes breakdown, recent sessions list, and history clearing.
+- **Smooth Preset Crossfades & Audio Ducking (`SomniaAudioEngine`, `AudioSettingsScreen`):** Optional persisted **Smooth preset crossfade** (`1s`, `2s`, `3s`, `5s`) that dips gain smoothly down and fades back up across preset swaps and Stage 2 transitions without pops or clicks.
 
 ### Changed
-- Redesigned the staged sleep setup into a two-step timeline (Stage 1 card → After X min → ... connector pill → Stage 2 card) with clear step badges and live duration chips.
-- Replaced the truncated Stage 2 binaural chip row with full, multi-line Delta / Theta / Alpha wave cards (Deep rest, Dreaming, Calm drift) and a clean beat-frequency stepper bar.
-- Replaced the cramped corner dropdown in preset selector rows (for Stage 2 mix, Focus mix, and Break mix) with a full-width two-line row showing the selected preset's sound summary and a clean modal preset picker dialog.
-- Fixed vertical icon alignment on the Sleep / Focus segmented mode switcher.
+- **Room Database Schema (`SomniaDatabase`):** Upgraded database from version `3` to version `4` via non-destructive `MIGRATION_3_4` adding the `session_history` table and start-time index.
+- **Settings Persistence (`SettingsRepository`, `AppSettings`):** Added DataStore keys for smooth crossfade toggle/duration, sunrise wake-up schedule/fade-in/preset, and bedside night clock tint.
+- **Localization:** Translated all 66 new v1.2.0 strings cleanly across all 10 supported languages (`en`, `de`, `es`, `fr`, `hi`, `it`, `ja`, `pt-BR`, `ru`, `zh-Hans`).
 
-### Fixed
-- Crossfade & mix-edit race fix: Cancelled in-flight preset crossfades and reset crossfade gain whenever layers are directly edited, muted, panned, removed, randomized (Surprise me), or restored.
-- Staged Hold mode & active preset switching: Prevented loadPreset() from re-invoking play() while audio is already playing, stopping Stage 2 ∞ Hold transitions from silently starting defaultTimerMinutes or resetting active fade multipliers.
-- Sunrise & Bedtime reliability: Cancelled conflicting sleep/focus timers when Sunrise or Bedtime fade-in starts, bypassed crossfading when switching to a Sunrise/Bedtime preset mid-playback, restricted background automatic Sunrise triggering to active foreground playback (isPlaying), and dismissed Sunrise/Bedtime notifications when their notification actions or launch intents are tapped.
-- Night Clock battery optimization: Aligned Night Clock minute refreshes to exact minute boundaries (60_000L - (now % 60_000L)) instead of waking every second overnight, and guarded blank stage labels in the countdown pill.
-- Insights accuracy & locale: Made the 7-day chart weekday formatter follow the in-app selected language and excluded invalid <= 0 min entries from total session counts.
-- Staged UI defaults & accessibility: Aligned default Stage 2 duration (60 min) with its selectable tiles and gave the staged binaural -/+ stepper buttons full 48dp touch targets and localized content descriptions.
-
-## [1.1.1] - 2026-12-15\n\nPower and efficiency release — no UI changes. Audio synthesis now runs at a 24 kHz power-saving default (with automatic 44.1 kHz fallback), Android power-saving AudioTrack performance mode is enabled, and streaming buffers are enlarged (~170 ms blocks / ~512 ms ring buffer), cutting audio thread wakeups roughly 7×. Sound synthesis is much lighter: interpolated sine lookup table, Padé soft-clipping, inline XorShift32 noise, reusable per-block slots, silent-oscillator skips, and a fast zero-fill path when muted. Sleep/Focus timers poll at 1 second outside fade-out/transition windows, redundant gain/metadata IPCs are deduplicated, and 1 Hz notification countdown rebuilds pause while the screen is off.\n\n### Changed\n- **Power-saving audio output & deeper buffering:** 24 kHz default sample rate with 44.1 kHz fallback, PERFORMANCE_MODE_POWER_SAVING AudioTrack, ~170 ms blocks / ~512 ms ring buffer.\n- **Lighter synthesis:** sine LUT + interpolation, Padé soft-clip, XorShift32 noise (replacing per-sample sin/cos, tanh, Kotlin Random, and HashMap lookups), reusable slots, silent-skip and zero-fill fast paths.\n- **Fewer background wakeups:** 1 s timer polling outside transitions, deduplicated gain/MediaPlayer/metadata updates, screen-off notification rebuild suppression.\n\n## [1.1.0] - 2026-12-13
+## [1.1.0] - 2026-12-13
 
 Release highlights since the earlier baseline (covering the expanded sound library, Add Sound search & favorites, curated "Surprise me" mixes, focus/sleep/breathing/system features, UI refinements, and bug fixes):
 
@@ -88,16 +120,22 @@ Release highlights since the earlier baseline (covering the expanded sound libra
 - **Sleep Timer Sheet (`SleepTimerSheet`):** Expanded into a dual-mode sheet hosting both **Sleep Timer** (including custom `1–480 min` duration input) and **Focus Mode** tabs.
 - **Playback Service, WakeLock & Audio Focus (`SomniaPlaybackService`, `AudioSessionCoordinator`):** Held a partial `WakeLock` and kept the foreground service active whenever audio is playing or a Focus timer session is running (including silent breaks), and resumed playback reliably after transient audio focus interruptions when enabled.
 - **Local Audio Gain (`LocalAudioController`):** Switched per-layer `MediaPlayer` gain application to set clamped `layer.volume * masterGain` directly instead of stepping incrementally per sync.
+- **Overnight Battery & Power-Saving Audio Pipeline (`AmbientSynthesizer`, `SomniaAudioEngine`, `LocalAudioController`, `SleepTimerController`, `FocusTimerController`, `SomniaPlaybackService`):**
+  - Switched procedural synthesis and `AudioTrack` output to a `24 kHz` power-saving default (with automatic `44.1 kHz` fallback if unsupported) and enabled `AudioTrack.PERFORMANCE_MODE_POWER_SAVING` on Android 8+.
+  - Enlarged `AudioTrack` streaming blocks (`4096` frames) and ring buffer depth (~512 ms) to cut audio thread CPU wakeups ~7× during overnight runs, and eased gentle fade-in step cadence to `200 ms`.
+  - Replaced per-sample `kotlin.math.sin`/`cos`, `tanh(Double)`, `kotlin.random.Random`, and per-sample `HashMap` lookups in `AmbientSynthesizer` with a 4096-entry interpolated sine LUT, Padé rational soft-clipper, inline `XorShift32` PRNG, reusable per-block `RenderSlot`s, inactive oscillator/filter skips, and a zero-output silence fast-path.
+  - Reduced timer polling from `250 ms` to `1 s` outside fade-out / final transition windows, deduplicated constant `1f` fade and unchanged `MediaPlayer.setVolume()` IPCs, and suppressed `1 Hz` notification/`MediaSession` countdown rebuilds while the device screen is off (resuming live updates immediately when the screen turns on).
 - **Repository & Manifest Configuration:** Declared `RECEIVE_BOOT_COMPLETED` and unexported `BedtimeBootReceiver` in `AndroidManifest.xml`, and updated `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `CONTRIBUTING.md`, `THIRD_PARTY_LICENSES.md`, and `.github/PULL_REQUEST_TEMPLATE.md`.
 
 ### Fixed
 - **Local audio playback volume cap:** Removed the single-step `0.45f` smoothing plateau and missing `onPrepared` gain sync in `LocalAudioController` so local device tracks play at their full target volume and master gain.
 - **Cold-start restoration race conditions:** `SomniaAudioEngine` now awaits initial `PersistedMixSnapshot` restoration before starting Gentle Fade-In, Focus Timer sessions, Quick Settings tile toggles, or Home Screen widget updates, preventing saved mixes from being overwritten or ignored on cold start.
 - **Focus Mode custom-mix preservation:** Choosing **Keep current mix** for Focus alongside a dedicated Break preset now snapshots and restores your custom mix when returning to Focus.
-- **Foreground service & notification accuracy:** Promoted `SomniaPlaybackService` to foreground immediately on incoming commands to satisfy Android 8+ timing limits, synced foreground/paused state when audio focus is denied instead of showing a stuck "Playing" notification, and canceled any lingering notification when stopping playback.
+- **Foreground service & notification accuracy:** Promoted `SomniaPlaybackService` to foreground immediately on incoming commands to satisfy Android 8+ timing limits, synced foreground/paused state when audio focus is denied instead of showing a stuck "Playing" notification, eliminated repeated `startForeground()` / `NotificationChannel` / `MediaSession` Binder IPCs on routine ticks, and canceled any lingering notification when stopping playback.
 - **Bedtime reminder permissions & locale formatting:** Added runtime `POST_NOTIFICATIONS` permission verification in `BedtimeReminderReceiver`, and replaced hardcoded `AM`/`PM` labels in **Settings → Playback** with device-locale `DateFormat.getTimeFormat()` formatting.
 - **External controls refresh:** Renaming, tagging, pinning, deleting, or importing presets now triggers an immediate Home Screen widget and Quick Settings tile refresh.
 - **Scrollable sheets/dialogs & binaural input errors:** Added vertical scrolling to `BreathingGuideSheet`, `MixToneSheet`, Playback settings dialogs, Preset tag/import dialogs, and `SavePresetDialog` for small screens/large fonts, and cleared stale numeric frequency errors whenever selecting a binaural preset.
+
 
 ## [Earlier Baseline]
 
