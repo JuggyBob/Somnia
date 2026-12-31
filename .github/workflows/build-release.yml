@@ -74,15 +74,23 @@ jobs:
           cp app/build/outputs/bundle/release/app-release.aab Somnia-Android-release.aab
           ls -la Somnia-Android-release.*
 
+      - name: Compose release notes
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          NOTES="RELEASE_NOTES_${TAG}.md"
+          if [ -f "$NOTES" ]; then
+            cp "$NOTES" release-notes.generated.md
+          else
+            printf 'Somnia %s\n\nSigned release APK + AAB attached.\n' "$TAG" > release-notes.generated.md
+          fi
+          printf '\n---\nSigned release APK + AAB attached below (built by GitHub Actions with the upload key from encrypted secrets).\n' >> release-notes.generated.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: Somnia ${{ inputs.tag || github.ref_name }}
-          body: |
-            Signed release (upload key from encrypted Actions secrets).
-            - Somnia-Android-release.apk
-            - Somnia-Android-release.aab
+          body_path: release-notes.generated.md
           files: |
             Somnia-Android-release.apk
             Somnia-Android-release.aab
