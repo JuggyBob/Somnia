@@ -151,9 +151,10 @@
         <ImageButton
             android:id="@+id/widget_page_prev_btn"
             android:layout_width="48dp"
-            android:layout_height="32dp"
-            android:background="@android:color/transparent"
+            android:layout_height="30dp"
+            android:background="@drawable/widget_chip_background"
             android:contentDescription="@string/widget_prev_page"
+            android:padding="5dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_widget_prev" />
 
@@ -165,15 +166,16 @@
             android:gravity="center"
             android:maxLines="1"
             android:textColor="#FF9CA8C7"
-            android:textSize="10sp"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/widget_page_next_btn"
             android:layout_width="48dp"
-            android:layout_height="32dp"
-            android:background="@android:color/transparent"
+            android:layout_height="30dp"
+            android:background="@drawable/widget_chip_background"
             android:contentDescription="@string/widget_next_page"
+            android:padding="5dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_widget_next" />
     </LinearLayout>

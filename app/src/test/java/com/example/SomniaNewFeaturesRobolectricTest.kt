@@ -86,7 +86,7 @@ class SomniaNewFeaturesRobolectricTest {
     }
 
     @Test
-    fun `mix and presets widgets inflate cleanly and paginate beyond 6 presets`() {
+    fun `mix and presets widgets inflate cleanly, preserve page across responsive sizes, and scroll all presets`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manyPresets = (1..11).map { idx ->
             MixPreset(
@@ -111,6 +111,16 @@ class SomniaNewFeaturesRobolectricTest {
         SomniaWidgetPrefs.setPage(context, widgetId, 1)
 
         val parent = FrameLayout(context)
+        // Regression guard: Android 12+ builds Compact & Wide (presetCount = 0) in the same pass as Medium/Large.
+        SomniaMixWidgetProvider.buildCompact(context, widgetId, snap).apply(context, parent)
+        SomniaMixWidgetProvider.buildWide(context, widgetId, snap).apply(context, parent)
+        SomniaMixWidgetProvider.buildMedium(context, widgetId, snap).apply(context, parent)
+        assertEquals(
+            "Building Compact/Wide/Medium must not reset saved page index",
+            1,
+            SomniaWidgetPrefs.getPage(context, widgetId)
+        )
+
         val mixLargeViews = SomniaMixWidgetProvider.buildLarge(context, widgetId, snap)
         val mixLargeRoot = mixLargeViews.apply(context, parent)
         assertNotNull(mixLargeRoot.findViewById(R.id.widget_preset_1))
@@ -123,40 +133,67 @@ class SomniaNewFeaturesRobolectricTest {
             "2 / 2",
             mixLargeRoot.findViewById<TextView>(R.id.widget_page_indicator).text.toString()
         )
-
-        val presetsLargeViews = SomniaPresetsWidgetProvider.buildLarge(context, widgetId, snap)
-        val presetsLargeRoot = presetsLargeViews.apply(context, parent)
-        // Page 1 with 8 items per page shows presets 9, 10, 11 -> rows 3 and 4 should collapse with GONE.
+        // 11 presets on page 2 fills 5 presets + Surprise across both rows.
+        assertEquals(View.VISIBLE, mixLargeRoot.findViewById<View>(R.id.widget_presets_row_2).visibility)
         assertEquals(
-            "Night Mix 9",
-            presetsLargeRoot.findViewById<TextView>(R.id.widget_preset_1).text.toString()
+            "Night Mix 10",
+            mixLargeRoot.findViewById<TextView>(R.id.widget_preset_4).text.toString()
         )
-        assertEquals(View.VISIBLE, presetsLargeRoot.findViewById<View>(R.id.widget_presets_row_1).visibility)
-        assertEquals(View.VISIBLE, presetsLargeRoot.findViewById<View>(R.id.widget_presets_row_2).visibility)
-        assertEquals(View.GONE, presetsLargeRoot.findViewById<View>(R.id.widget_presets_row_3).visibility)
-        assertEquals(View.GONE, presetsLargeRoot.findViewById<View>(R.id.widget_presets_row_4).visibility)
+        // With 8 presets, page 2 only fills row 1 (2 presets + Surprise) -> empty row 2 stays INVISIBLE.
+        val snap8 = snap.copy(allPresets = manyPresets.take(8))
+        val mixLarge8Root = SomniaMixWidgetProvider.buildLarge(context, widgetId, snap8).apply(context, parent)
+        assertEquals(View.INVISIBLE, mixLarge8Root.findViewById<View>(R.id.widget_presets_row_2).visibility)
 
-        // Verify each widget size variant keeps distinct EXTRA_PAGE_SIZE values without PendingIntent collision.
-        // Using INVALID_APPWIDGET_ID records the real broadcast intent without spawning post-test IO updates.
+        // Verify Somnia Presets variants inflate a scrollable GridView (never squished static rows).
+        val presetsCompactRoot = SomniaPresetsWidgetProvider.buildCompact(context, widgetId, snap).apply(context, parent)
+        val presetsWideRoot = SomniaPresetsWidgetProvider.buildWide(context, widgetId, snap).apply(context, parent)
+        val presetsLargeRoot = SomniaPresetsWidgetProvider.buildLarge(context, widgetId, snap).apply(context, parent)
+        assertTrue(presetsCompactRoot.findViewById<View>(R.id.widget_presets_grid) is android.widget.GridView)
+        assertTrue(presetsWideRoot.findViewById<View>(R.id.widget_presets_grid) is android.widget.GridView)
+        val largeGrid = presetsLargeRoot.findViewById<android.widget.GridView>(R.id.widget_presets_grid)
+        presetsLargeRoot.measure(
+            View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY)
+        )
+        presetsLargeRoot.layout(0, 0, 360, 240)
+        assertEquals(3, largeGrid.numColumns)
+        assertEquals(View.VISIBLE, presetsLargeRoot.findViewById<View>(R.id.widget_footer_row).visibility)
+        assertEquals(View.VISIBLE, presetsLargeRoot.findViewById<View>(R.id.widget_stop_btn).visibility)
+
+        // Verify RemoteViewsFactory exposes all 11 presets + Surprise pill with fixed-height item layout.
+        val factory = com.example.system.SomniaPresetsRemoteViewsFactory(context, widgetId)
+        factory.loadFromSnapshot(snap)
+        assertEquals(12, factory.count)
+        val firstItemView = factory.getViewAt(0).apply(context, parent) as TextView
+        assertEquals("Night Mix 1", firstItemView.text.toString())
+        val lastItemView = factory.getViewAt(11).apply(context, parent) as TextView
+        assertEquals(context.getString(R.string.widget_surprise), lastItemView.text.toString())
+
+        // Verify static picker preview inflates cleanly.
+        val previewRoot = android.widget.RemoteViews(context.packageName, R.layout.somnia_presets_widget_preview)
+            .apply(context, parent)
+        assertNotNull(previewRoot.findViewById(R.id.widget_root))
+
+        // Verify Mix widget pager arrows emit distinct URIs and page sizes (3 and 6).
         val probeId = android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID
         val shadowApp = org.robolectric.Shadows.shadowOf(context as android.app.Application)
         SomniaMixWidgetProvider.buildMedium(context, probeId, snap).apply(context, parent)
             .findViewById<View>(R.id.widget_page_next_btn).performClick()
         SomniaMixWidgetProvider.buildLarge(context, probeId, snap).apply(context, parent)
-            .findViewById<View>(R.id.widget_page_next_btn).performClick()
-        SomniaPresetsWidgetProvider.buildCompact(context, probeId, snap).apply(context, parent)
-            .findViewById<View>(R.id.widget_page_next_btn).performClick()
-        SomniaPresetsWidgetProvider.buildWide(context, probeId, snap).apply(context, parent)
-            .findViewById<View>(R.id.widget_page_next_btn).performClick()
-        SomniaPresetsWidgetProvider.buildLarge(context, probeId, snap).apply(context, parent)
+            .findViewById<View>(R.id.widget_page_prev_btn).performClick()
+        SomniaMixWidgetProvider.buildLarge(context, probeId, snap).apply(context, parent)
             .findViewById<View>(R.id.widget_page_next_btn).performClick()
 
-        val allPageSizes = shadowApp.broadcastIntents
-            .filter { it.action == "com.example.somnia.ACTION_WIDGET_PAGE_NEXT" }
-            .map { it.getIntExtra("extra_widget_page_size", -1) }
-        assertTrue(
-            "Expected distinct pager page sizes (3, 4, 6, and 8), got $allPageSizes",
-            allPageSizes.containsAll(listOf(3, 4, 6, 8))
+        val pagerIntents = shadowApp.broadcastIntents.filter {
+            it.action == "com.example.somnia.ACTION_WIDGET_PAGE_NEXT" ||
+                it.action == "com.example.somnia.ACTION_WIDGET_PAGE_PREV"
+        }
+        val allPageSizes = pagerIntents.map { it.getIntExtra("extra_widget_page_size", -1) }
+        assertTrue("Expected page sizes 3 and 6, got $allPageSizes", allPageSizes.containsAll(listOf(3, 6)))
+        assertEquals(
+            "Expected distinct intent data URIs for every arrow action/size",
+            pagerIntents.size,
+            pagerIntents.map { it.dataString }.toSet().size
         )
 
         SomniaWidgetPrefs.clearWidget(context, widgetId)

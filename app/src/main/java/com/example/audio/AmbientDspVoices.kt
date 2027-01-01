@@ -609,18 +609,26 @@ internal class AmbientDspVoices(
         isStorm: Boolean,
         thunderFreq: Float,
         synth: AmbientSynthesizer,
-        isClusterFollowUp: Boolean = false
+        isClusterFollowUp: Boolean = false,
+        isPreview: Boolean = false
     ) {
         val v = pickThunderVoice(state)
         if (!v.isActive()) {
             v.itdBuf.fill(0f); v.farLp = 0f
         }
         val distance = when {
+            isPreview && isStorm -> 0.08f + synth.nextUnitInline() * 0.54f
+            isPreview -> 0.18f + synth.nextUnitInline() * 0.50f
             isClusterFollowUp -> 0.45f + synth.nextUnitInline() * 0.55f
             isStorm -> synth.nextUnitInline() * 0.88f
             else -> 0.30f + synth.nextUnitInline() * 0.70f
         }
-        val baseStrength = if (isStorm) 0.82f + synth.nextUnitInline() * 0.55f else 0.64f + synth.nextUnitInline() * 0.48f
+        val baseStrength = when {
+            isPreview && isStorm -> 0.92f + synth.nextUnitInline() * 0.45f
+            isPreview -> 0.82f + synth.nextUnitInline() * 0.40f
+            isStorm -> 0.82f + synth.nextUnitInline() * 0.55f
+            else -> 0.64f + synth.nextUnitInline() * 0.48f
+        }
         val strength = (baseStrength * (1f - distance * 0.34f) * if (isClusterFollowUp) 0.76f else 1f).coerceIn(0.38f, 1.38f)
         configureThunderVoice(v, isStorm, distance, strength, pickWideThunderPan(state, synth), false, synth)
 
@@ -833,7 +841,14 @@ internal class AmbientDspVoices(
     ) {
         if (previewNow) {
             state.thunderClusterRemaining = 0
-            triggerThunderStrike(state, isStorm, thunderFreq.coerceAtLeast(0.55f), synth, false)
+            triggerThunderStrike(
+                state,
+                isStorm,
+                thunderFreq.coerceAtLeast(0.55f),
+                synth,
+                isClusterFollowUp = false,
+                isPreview = true
+            )
         } else if (thunderFreq > 0.01f) {
             state.thunderCooldown -= count
             if (state.thunderCooldown <= 0) {

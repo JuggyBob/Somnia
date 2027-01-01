@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
@@ -84,9 +85,7 @@ internal object SomniaWidgetRenderer {
         R.id.widget_preset_3,
         R.id.widget_preset_4,
         R.id.widget_preset_5,
-        R.id.widget_preset_6,
-        R.id.widget_preset_7,
-        R.id.widget_preset_8
+        R.id.widget_preset_6
     )
 
     fun <T> computePageSlice(items: List<T>, requestedPage: Int, pageSize: Int): WidgetPageSlice<T> {
@@ -294,11 +293,10 @@ internal object SomniaWidgetRenderer {
             views.setViewVisibility(R.id.widget_stop_btn, if (showStop) View.VISIBLE else View.GONE)
         }
 
+        // Clamp in memory only — never overwrite SharedPreferences here, because Android 12+
+        // builds Compact/Wide (presetCount = 0) in the same pass as Medium/Large (3 / 6).
         val currentPage = SomniaWidgetPrefs.getPage(context, appWidgetId)
         val slice = computePageSlice(snap.allPresets, currentPage, presetCount)
-        if (slice.pageIndex != currentPage) {
-            SomniaWidgetPrefs.setPage(context, appWidgetId, slice.pageIndex)
-        }
 
         // Track which slots are populated so wholly empty rows collapse cleanly with View.GONE.
         val populatedFlags = BooleanArray(presetCount)
@@ -362,7 +360,9 @@ internal object SomniaWidgetRenderer {
                 val start = rowIdx * chipsPerRow
                 val end = (start + chipsPerRow).coerceAtMost(presetCount)
                 val rowHasAny = (start until end).any { populatedFlags.getOrNull(it) == true }
-                views.setViewVisibility(rowIds[rowIdx], if (rowHasAny) View.VISIBLE else View.GONE)
+                // Keep empty rows INVISIBLE on multi-page layouts so pills stay uniform height when flipping pages.
+                val emptyVisibility = if (slice.totalPages > 1) View.INVISIBLE else View.GONE
+                views.setViewVisibility(rowIds[rowIdx], if (rowHasAny) View.VISIBLE else emptyVisibility)
             }
         }
 
@@ -427,7 +427,7 @@ internal object SomniaWidgetRenderer {
         context: Context,
         intent: Intent,
         pendingResult: BroadcastReceiver.PendingResult? = null,
-        onRefreshWidget: (Int) -> Unit
+        onRefreshWidget: (Int, WidgetRenderSnapshot) -> Unit
     ): Boolean {
         val action = intent.action ?: return false
         if (action != ACTION_PAGE_PREV && action != ACTION_PAGE_NEXT) return false
@@ -435,7 +435,10 @@ internal object SomniaWidgetRenderer {
             AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID
         )
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return true
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            pendingResult?.finish()
+            return true
+        }
         val pageSize = intent.getIntExtra(EXTRA_PAGE_SIZE, 6).coerceAtLeast(1)
         val delta = if (action == ACTION_PAGE_NEXT) 1 else -1
 
@@ -445,7 +448,8 @@ internal object SomniaWidgetRenderer {
                 val current = SomniaWidgetPrefs.getPage(context, appWidgetId)
                 val next = stepPage(current, delta, snap.allPresets.size, pageSize)
                 SomniaWidgetPrefs.setPage(context, appWidgetId, next)
-                onRefreshWidget(appWidgetId)
+                // Push the updated RemoteViews synchronously inside this coroutine before releasing goAsync().
+                onRefreshWidget(appWidgetId, snap)
             } finally {
                 pendingResult?.finish()
             }
@@ -453,7 +457,7 @@ internal object SomniaWidgetRenderer {
         return true
     }
 
-    private fun pagerPendingIntent(
+    internal fun pagerPendingIntent(
         context: Context,
         providerClass: Class<out AppWidgetProvider>,
         action: String,
@@ -463,6 +467,9 @@ internal object SomniaWidgetRenderer {
     ): PendingIntent {
         val intent = Intent(context, providerClass).apply {
             this.action = action
+            `package` = context.packageName
+            data = Uri.parse("somnia://widget/$appWidgetId/$action/$pageSize")
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             putExtra(EXTRA_PAGE_SIZE, pageSize)
         }
@@ -509,8 +516,13 @@ class SomniaMixWidgetProvider : AppWidgetProvider() {
                 context = context,
                 intent = intent,
                 pendingResult = pendingResult
-            ) { widgetId ->
-                updateAllWidgets(context, specificIds = intArrayOf(widgetId))
+            ) { widgetId, snap ->
+                updateWidgetsSync(
+                    context = context,
+                    manager = AppWidgetManager.getInstance(context),
+                    ids = intArrayOf(widgetId),
+                    snap = snap
+                )
             }
             if (!handled) {
                 pendingResult.finish()
@@ -561,29 +573,38 @@ class SomniaMixWidgetProvider : AppWidgetProvider() {
 
             SomniaWidgetRenderer.scope.launch {
                 val snap = SomniaWidgetRenderer.loadSnapshot(context) ?: return@launch
-                for (id in ids) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val responsive = RemoteViews(
-                            mapOf(
-                                SizeF(110f, 48f) to buildCompact(context, id, snap),
-                                SizeF(220f, 48f) to buildWide(context, id, snap),
-                                SizeF(220f, 108f) to buildMedium(context, id, snap),
-                                SizeF(220f, 180f) to buildLarge(context, id, snap)
-                            )
+                updateWidgetsSync(context, manager, ids, snap)
+            }
+        }
+
+        internal fun updateWidgetsSync(
+            context: Context,
+            manager: AppWidgetManager,
+            ids: IntArray,
+            snap: WidgetRenderSnapshot
+        ) {
+            for (id in ids) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val responsive = RemoteViews(
+                        mapOf(
+                            SizeF(110f, 48f) to buildCompact(context, id, snap),
+                            SizeF(220f, 48f) to buildWide(context, id, snap),
+                            SizeF(220f, 108f) to buildMedium(context, id, snap),
+                            SizeF(220f, 180f) to buildLarge(context, id, snap)
                         )
-                        runCatching { manager.updateAppWidget(id, responsive) }
-                    } else {
-                        val opts = manager.getAppWidgetOptions(id)
-                        val minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
-                        val minH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
-                        val view = when {
-                            minH < 95 && minW < 210 -> buildCompact(context, id, snap)
-                            minH < 95 -> buildWide(context, id, snap)
-                            minH >= 175 -> buildLarge(context, id, snap)
-                            else -> buildMedium(context, id, snap)
-                        }
-                        runCatching { manager.updateAppWidget(id, view) }
+                    )
+                    runCatching { manager.updateAppWidget(id, responsive) }
+                } else {
+                    val opts = manager.getAppWidgetOptions(id)
+                    val minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
+                    val minH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+                    val view = when {
+                        minH < 95 && minW < 210 -> buildCompact(context, id, snap)
+                        minH < 95 -> buildWide(context, id, snap)
+                        minH >= 175 -> buildLarge(context, id, snap)
+                        else -> buildMedium(context, id, snap)
                     }
+                    runCatching { manager.updateAppWidget(id, view) }
                 }
             }
         }

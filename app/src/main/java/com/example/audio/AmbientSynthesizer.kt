@@ -145,6 +145,9 @@ class AmbientSynthesizer(
     internal fun nextUnitInline(): Float = nextUnitFloat()
     internal fun nextSignedInline(): Float = nextSignedFloat()
     internal fun nextIntInline(bound: Int): Int = nextIntBound(bound)
+    internal fun setRngSeedForTest(seed: Int) {
+        rngState = if (seed == 0) 0x5F3759DF else seed
+    }
     internal fun nextPinkLInline(s: LayerDspState, white: Float): Float = nextPinkL(s, white)
     internal fun nextPinkRInline(s: LayerDspState, white: Float): Float = nextPinkR(s, white)
     internal fun nextOrganicWait(meanSec: Double, minSec: Double, maxSec: Double): Double {

@@ -1359,9 +1359,13 @@ class SomniaDspUnitTest {
         val bufOn = ShortArray(chunkFrames * 2)
         val bufOff = ShortArray(chunkFrames * 2)
 
-        for (type in listOf(SoundType.DISTANT_THUNDER, SoundType.THUNDERSTORM)) {
-            val synthOn = AmbientSynthesizer(sampleRate = sampleRate)
-            val synthOff = AmbientSynthesizer(sampleRate = sampleRate)
+        for ((idx, type) in listOf(SoundType.DISTANT_THUNDER, SoundType.THUNDERSTORM).withIndex()) {
+            val synthOn = AmbientSynthesizer(sampleRate = sampleRate).apply {
+                setRngSeedForTest(0x13572468 + idx * 0x10203)
+            }
+            val synthOff = AmbientSynthesizer(sampleRate = sampleRate).apply {
+                setRngSeedForTest(0x24681357 + idx * 0x20304)
+            }
             val layerOn = listOf(
                 SoundLayer(
                     id = "${type.name}_on",
@@ -1383,8 +1387,8 @@ class SomniaDspUnitTest {
             var maxPeakOff = 0
             var totalRmsOn = 0.0
             var totalRmsOff = 0.0
-            // Render 18 seconds so natural heavy-tailed organic thunder rolls reliably occur
-            repeat(180) {
+            // Render 45 seconds so multiple natural heavy-tailed organic thunder rolls occur
+            repeat(450) {
                 synthOn.renderFrames(bufOn, chunkFrames, layerOn, targetMasterGain = 1f, fadeCoeff = 0.1f)
                 synthOff.renderFrames(bufOff, chunkFrames, layerOff, targetMasterGain = 1f, fadeCoeff = 0.1f)
                 var sqOn = 0.0
@@ -1411,7 +1415,9 @@ class SomniaDspUnitTest {
         }
 
         // Verify triggerLayerPreview fires an immediate thunder surge even right after start
-        val previewSynth = AmbientSynthesizer(sampleRate = sampleRate)
+        val previewSynth = AmbientSynthesizer(sampleRate = sampleRate).apply {
+            setRngSeedForTest(0x55AA33CC)
+        }
         val previewLayer = listOf(
             SoundLayer(
                 id = "thunder_preview_id",
